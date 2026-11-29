@@ -22,7 +22,7 @@ sources:
   - title: "The intrinsic computational difficulty of functions"
     authors:
       - "A. Cobham"
-    type: "article"
+    type: "paper"
     location: "Proc. 1964 International Congress for Logic, Methodology and Philosophy of Science, North-Holland (1965), 24–30"
     relationship: "formalizes"
     author_endorsement: "n/a"
@@ -32,7 +32,7 @@ sources:
       - "S. Bellantoni"
       - "S. Cook"
     id: "doi:10.1007/BF01201998"
-    type: "article"
+    type: "paper"
     location: "Computational Complexity 2 (1992), 97–110"
     relationship: "formalizes"
     author_endorsement: "n/a"
@@ -40,7 +40,7 @@ sources:
   - title: "Universal sequential search problems"
     authors:
       - "L. A. Levin"
-    type: "article"
+    type: "paper"
     location: "Problems of Information Transmission 9 (1973), 265–266"
     relationship: "formalizes"
     author_endorsement: "n/a"
@@ -48,7 +48,7 @@ sources:
     authors:
       - "T. J. Schaefer"
     id: "doi:10.1145/800133.804350"
-    type: "article"
+    type: "paper"
     location: "STOC 1978"
     relationship: "formalizes"
     author_endorsement: "n/a"
