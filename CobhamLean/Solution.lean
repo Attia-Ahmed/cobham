@@ -4,17 +4,20 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Authors: Attia Ahmed
 -/
 
+module
 
-import CobhamLean.Library
+public import CobhamLean.Library
 
 /-!
 # Cobham's theorem in Lean: proofs of the main statements
 
 The statements of the main results, proved from the library. The statements are those of
 `CobhamLean/Challenge.lean`, verbatim. All definitions are those of `CobhamLean/Library.lean`, the
-generated, `sorry`-free single-file library; the ones a reader must check to trust these
+generated, `sorry`-free library (split into `CobhamLean/Library/Part*.lean`); the ones a reader must check to trust these
 statements are listed in `README.md`.
 -/
+
+@[expose] public section
 
 open Complexity PNP.Machine PNP.Machine.CobhamFP
 

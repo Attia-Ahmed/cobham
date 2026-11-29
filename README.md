@@ -34,22 +34,29 @@ other results are stated in.
 
 - `CobhamLean/Challenge.lean`: the 16 main statements, each proved by `sorry`.
 - `CobhamLean/Solution.lean`: the same statements, verbatim, proved from the library.
-- `CobhamLean/Library.lean`: the whole development as one generated file whose only import is
-  `Mathlib` (162 source files in dependency order, 106 of them vendored, plus an empty entry module; see the provenance
-  table at the top of the file). It was produced by a bundling script that is not part of this
-  release; its comments were afterwards edited to remove references to files that are not
-  shipped (code unchanged). It contains no `sorry`, no `axiom` and no `native_decide`.
+- `CobhamLean/Library.lean` and `CobhamLean/Library/Part01.lean` … `Part06.lean`: the whole
+  development, generated (162 source files in dependency order, 106 of them vendored, plus an
+  empty entry module). `Library.lean` publicly imports the six parts and carries the bundle
+  notes and the provenance table (source file → part and line range); each part publicly
+  imports the previous one, the first imports only `Mathlib`. It was produced by a bundling
+  script that is not part of this release, then split at source-file boundaries into parts of
+  under 8,000 lines (the only code change of the split: the generated resets of Lean's
+  `match`-auxiliary cache are dropped, since a module cannot reach that private extension); its
+  comments were edited to remove references to files that are not shipped. It contains no `sorry`, no `axiom` and no `native_decide`.
+- Every `.lean` file is a module of the Lean module system (`module`, `public import`,
+  `@[expose] public section`).
 - `comparator.json`: the configuration for Comparator (`challenge_module`, `solution_module`,
   the 16 theorem names, `permitted_axioms`).
 - `scripts/check.py`: local checker. Compiles Challenge and Solution, checks that every
-  Solution theorem has the Challenge's statement text, runs `#print axioms`, and runs
+  `.lean` file has at most 10,000 lines and begins with `module`, that every Solution theorem
+  has the Challenge's statement text, runs `#print axioms`, and runs
   `lake comparator` on the exports when `leanexport` is available.
 - `formalization.yaml`: metadata.
 - `licenses/`: licences of the vendored sources.
 
 ## Definitions to check
 
-The statements use only these definitions of `Library.lean`:
+The statements use only these definitions of the library:
 
 The vendored definitions come from a library whose README states that no human has reviewed
 its mathematics; check them against the textbook
@@ -72,7 +79,7 @@ vendored from RBarish-UTokyo/NPCompleteness-Lean4 (Apache 2.0); the circuit and 
 files used by one auxiliary module are vendored from zzyzek/NaturalProof-Lean (CC0). Each
 vendored block keeps its provenance header. Everything else is by Attia Ahmed.
 
-`Library.lean` also contains modules that the main results import but that are not part of this
+The library also contains modules that the main results import but that are not part of this
 release's claims (worst-case one-way functions and a subset-sum XOR map, restatements of `¬ PEqNP` and
 sufficient conditions for it, circuits and `P/poly` with the vendored natural-proofs barrier,
 Schaefer templates and Boolean LP/affine relaxations, pulled in by imports). They are `sorry`-free and compiled, but the README, the paper and

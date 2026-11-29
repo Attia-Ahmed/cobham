@@ -22,6 +22,9 @@ Reads `<Name>/comparator.json` and, without `lake build`:
    solution). This step runs with `--inadvisably-no-sandbox` because `bwrap` does not exist on
    macOS; it is sound for our own solutions, not for untrusted code.
 
+Before step 1 it checks that every `.lean` file of the package has at most 10,000 lines and
+begins (after comments) with the `module` keyword, as Palomar intake requires.
+
 Exit status 0 iff every step passes. Only files of this directory and a temporary build
 directory are written.
 """
@@ -61,6 +64,37 @@ def run(cmd, cwd=LEAN_ROOT, env=None, timeout=3600):
     p = subprocess.run(cmd, cwd=cwd, env=env or env_with_path(), capture_output=True,
                        text=True, timeout=timeout)
     return p.returncode, p.stdout + p.stderr
+
+
+MAX_LINES = 10000
+
+
+def package_lean_files():
+    """Every `.lean` file of the package (outside `.lake`)."""
+    return sorted(f for f in LEAN_ROOT.rglob("*.lean") if ".lake" not in f.parts)
+
+
+def starts_with_module(src: Path) -> bool:
+    """The first token after leading comments and blank lines is the `module` keyword."""
+    text = src.read_text()
+    while True:
+        text = text.lstrip()
+        if text.startswith("/-"):
+            depth, i = 0, 0
+            while i < len(text):
+                if text.startswith("/-", i):
+                    depth, i = depth + 1, i + 2
+                elif text.startswith("-/", i):
+                    depth, i = depth - 1, i + 2
+                    if depth == 0:
+                        break
+                else:
+                    i += 1
+            text = text[i:]
+        elif text.startswith("--"):
+            text = text.split("\n", 1)[1] if "\n" in text else ""
+        else:
+            return re.match(r"module\b", text) is not None
 
 
 def module_file(mod: str) -> Path:
@@ -133,6 +167,13 @@ def main():
         ok = ok and passed
         print(f"[{'PASS' if passed else 'FAIL'}] {step}" + (f": {detail}" if detail else ""), flush=True)
 
+    files = package_lean_files()
+    long = [f"{f.relative_to(LEAN_ROOT)} ({n})" for f in files
+            if (n := len(f.read_text().splitlines())) > MAX_LINES]
+    report(f"every .lean file has at most {MAX_LINES} lines ({len(files)} files)", not long,
+           ", ".join(long))
+    nomod = [str(f.relative_to(LEAN_ROOT)) for f in files if not starts_with_module(f)]
+    report("every .lean file begins with the `module` header", not nomod, ", ".join(nomod))
     ch_src, so_src = module_file(ch_mod), module_file(so_mod)
     print(f"challenge {ch_mod}  solution {so_mod}  theorems {names}", flush=True)
     if ch_mod in imports_of(so_src):
