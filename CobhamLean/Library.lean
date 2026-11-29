@@ -22651,12 +22651,12 @@ run_cmd Lean.modifyEnv fun env => matcherExt.modifyState env fun _ => {}
 /-!
 # Worst-case one-way functions and `P ≠ NP` in the single-tape machine model
 
-This file restates `PNP.OneWay.not_pEqNP_iff_exists_worstCaseOneWay` (`lean/PNP/OneWay.lean`)
+This file restates `PNP.OneWay.not_pEqNP_iff_exists_worstCaseOneWay`
 for the machine model of PALOMAR-2026-10-02-000013 (copied under `CobhamLean/Vendor/`):
 `PolyTime`, `InP`, `InNP` are that library's notions, `PEqNP` is `PNP.Machine.PEqNP`
 (`InP = InNP`).
 
-Compared with `lean/PNP/OneWay.lean`:
+Compared with the Turing-machine version of this statement:
 
 * `PSubsetNP` is no longer a hypothesis: it is `PNP.Machine.inNP_of_inP` (proved).
 * `WitnessFnMachines` (a statement about **every** polynomial-time verifier) is replaced by
@@ -22688,7 +22688,7 @@ def WorstCaseOneWay (f : Word → Word) : Prop :=
 theorem not_worstCaseOneWay_id : ¬ WorstCaseOneWay id :=
   fun h => h.2.2 ⟨id, polyTime_id, fun _ _ => rfl⟩
 
-/-! ### The prefix-preimage language (as in `lean/PNP/OneWay.lean`) -/
+/-! ### The prefix-preimage language  -/
 
 /-- Self-delimiting pair code: each bit `b` of `y` becomes `true, b`, then `false`, then `w`. -/
 def pairCode (y w : Word) : Word :=
@@ -22854,7 +22854,7 @@ run_cmd Lean.modifyEnv fun env => matcherExt.modifyState env fun _ => {}
 /-!
 # The subset-sum XOR map in the single-tape machine model
 
-This file restates the main pieces of `lean/PNP/SubsetSumXor.lean` for the machine model of
+This file restates the main pieces of an earlier subset-sum development for the machine model of
 PALOMAR-2026-10-02-000013 (`Complexity.PolyTime`, `Complexity.InP`; copied under
 `CobhamLean/Vendor/`), with two changes.
 
@@ -22862,7 +22862,7 @@ PALOMAR-2026-10-02-000013 (`Complexity.PolyTime`, `Complexity.InP`; copied under
   `regWidth a = Nat.size (∑ i, a i)` bits, the bit length of the largest subset sum. The bit
   encoding `encState` writes `y` with exactly `regWidth a` bits, so `|y|` is fixed by `a`.
   `P` preserves validity (`valid_P`), and the bit-level map `xorF` is honest (`honest_xorF`:
-  `|w| ≤ 3 |xorF w|`). In `lean/PNP/SubsetSumXor.lean` the register is unbounded and the
+  `|w| ≤ 3 |xorF w|`). In that earlier development the register is unbounded and the
   realization `stdF` is not honest.
 * **Library 3-SAT.** The reduction starts from the library's `Complexity.SAT.ThreeSAT`
   (encoding `SAT.encode`), so the NP-hardness of 3-SAT is the proved
@@ -22889,14 +22889,11 @@ equivalence is `worstCaseOneWay_subsetSumXor_iff_not_pEqNP''`
 (`CobhamLean/Machine/SubsetSumXorFinal.lean`).
 -/
 
-/-! ## Copied from `lean/PNP/SubsetSumXor.lean`
+/-! ## Adapted from an earlier subset-sum development
 
-Lines 183–197 (CNF formulas, there copied from `lean/PNP/NPDefs.lean`), 284–654 (the digit
-reduction 3-SAT → subset sum, up to `satisfiable_iff_subsetSum`), 796–869 and 879–915 (the
-construction `P`, `F`, `tgt` and the inversion lemmas). Verbatim, except that the namespaces
-`F8`, `PNP.SubsetSumXor`, `PNP.AlgoXorSubsetSum` are renamed `PNP.Machine.SSX.F8`,
-`PNP.Machine.SSX.Reduction`, `PNP.Machine.SSX.Xor`, and the qualified names
-`SubsetSumXor.*` inside the copied text accordingly. -/
+CNF formulas, the digit reduction 3-SAT → subset sum (up to `satisfiable_iff_subsetSum`), and the
+construction `P`, `F`, `tgt` with its inversion lemmas, placed in the namespaces
+`PNP.Machine.SSX.F8`, `PNP.Machine.SSX.Reduction` and `PNP.Machine.SSX.Xor`. -/
 
 namespace PNP.Machine.SSX.F8
 
@@ -23409,15 +23406,13 @@ namespace PNP.Machine.SSX
 open Complexity PNP.Machine PNP.Machine.OneWay PNP.Machine.Pairing PNP.Machine.SSX.Xor
   PNP.Machine.SSX.Reduction
 
-/-- A state with its number of weights (as `PNP.AlgoXorSubsetSum.AnyState`,
-`lean/PNP/SubsetSumXor.lean` line 924). -/
+/-- A state with its number of weights. -/
 abbrev AnyState := Σ n : ℕ, State n
 
-/-- An output `(a, s ⊕ P s)` with its number of weights (as `PNP.AlgoXorSubsetSum.AnyOut`,
-line 927). -/
+/-- An output `(a, s ⊕ P s)` with its number of weights. -/
 abbrev AnyOut := Σ n : ℕ, (Fin n → ℕ) × State n
 
-/-! ### Library CNF formulas as `F8` formulas -/
+/-! ### Library CNF formulas as `SSX.F8` formulas -/
 
 /-- A library formula as a list of `(variable, polarity)` clauses. -/
 def toF8 (φ : SAT.CNF) : F8.CNF := φ.map (fun C => C.map (fun l => (l.var, l.positive)))
@@ -23683,7 +23678,7 @@ theorem threeSAT_iff_mem_range (w : Word) : SAT.ThreeSAT w ↔ ssRed w ∈ Set.r
 
 /-! ### The machine-level statements -/
 
-/-- Counterpart of `PNP.AlgoXorSubsetSum.InverterTestInP`: for every polynomial-time `g`, the
+/-- For every polynomial-time `g`, the
 test `xorF (g (ssRed w)) = ssRed w` is decidable in polynomial time. (The syntax check of the
 old test is absorbed into `ssRed`.) -/
 def InverterTestInP : Prop :=
