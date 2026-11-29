@@ -1,0 +1,258 @@
+version: "v0.4"
+
+project:
+  name: "A universal interpreter, a normal form and Levin search for Cobham's class in Lean 4"
+  description: >-
+    A Lean 4 proof that Cobham's class of word functions (identity, empty word, successors,
+    pairing projections and smash, closed under composition, pairing and limited recursion on
+    notation) is exactly the class of functions computed in polynomial time by a concrete
+    single-tape machine model. On top of it: Cobham terms (a program syntax with a total evaluator) denoting exactly Cobham's class,
+    soundness of two-tier Bellantoni–Cook safe recursion, a step-clocked universal interpreter
+    of Cobham terms that runs in polynomial time, the resulting normal form for Cobham's class,
+    clocked Levin search over Cobham terms with its optimality under P = NP, and the
+    NP-completeness of positive 1-in-3-SAT with the projection-only polymorphisms of the 1-in-3
+    relation.
+  authors:
+    - "Attia Ahmed"
+  responsible_maintainers:
+    - "Attia Ahmed"
+  license: "Apache-2.0"
+
+sources:
+  - title: "The intrinsic computational difficulty of functions"
+    authors:
+      - "A. Cobham"
+    type: "article"
+    location: "Proc. 1964 International Congress for Logic, Methodology and Philosophy of Science, North-Holland (1965), 24–30"
+    relationship: "background"
+    author_endorsement: "n/a"
+    note: "The characterization of polynomial-time functions by limited recursion on notation."
+  - title: "A new recursion-theoretic characterization of the polytime functions"
+    authors:
+      - "S. Bellantoni"
+      - "S. Cook"
+    id: "doi:10.1007/BF01201998"
+    type: "article"
+    location: "Computational Complexity 2 (1992), 97–110"
+    relationship: "background"
+    author_endorsement: "n/a"
+    note: "Safe recursion; only the direction safe recursion ⊆ Cobham's class is formalized."
+  - title: "Universal sequential search problems"
+    authors:
+      - "L. A. Levin"
+    type: "article"
+    location: "Problems of Information Transmission 9 (1973), 265–266"
+    relationship: "background"
+    author_endorsement: "n/a"
+  - title: "The complexity of satisfiability problems"
+    authors:
+      - "T. J. Schaefer"
+    id: "doi:10.1145/800133.804350"
+    type: "article"
+    location: "STOC 1978"
+    relationship: "background"
+    author_endorsement: "n/a"
+    note: "Positive 1-in-3-SAT is NP-complete."
+
+related_formalizations:
+  - title: "NPCompleteness-Lean4"
+    authors:
+      - "RBarish-UTokyo"
+    id: "https://github.com/RBarish-UTokyo/NPCompleteness-Lean4/tree/3e603e795b44fedcf7d6dd65b7d1e30547ead925"
+    relationship: "builds-on"
+    note: "Machine model, P, NP, reductions and Cook–Levin, vendored (Apache 2.0) with import paths renamed."
+  - title: "NaturalProof-Lean"
+    authors:
+      - "zzyzek"
+    id: "https://github.com/zzyzek/NaturalProof-Lean/tree/8c1df29730a2f34d3513b693a5bac5d33abe1520"
+    relationship: "builds-on"
+    note: "Circuit definitions used by one auxiliary module, vendored (CC0)."
+  - title: "A formalization of polytime functions (Coq library bellantonicook)"
+    authors:
+      - "S. Heraud"
+      - "D. Nowak"
+    id: "https://github.com/davidnowak/bellantonicook"
+    relationship: "related"
+    note: "Bellantoni–Cook and Cobham's characterizations in Coq, proved equal (BC sound and complete for Cobham's class), with constructive translations (ITP 2011). No machine model. This work formalizes only the soundness direction."
+  - title: "Complexitylib"
+    authors:
+      - "S. Schlesinger and contributors (Cobham module by B. Bailey)"
+    id: "https://github.com/SamuelSchlesinger/complexitylib-v1"
+    relationship: "related"
+    note: "Lean 4 library (checked at commit 1d31cd7627ebca5290ae808c15ed74a49d227baa); proves Cobham's theorem (CobhamFP_eq_FP, arity-n form Cobham.cobham_iff_FPn) over Arora–Barak multi-tape Turing machines. Cobham's theorem here is a second, independent formalization for a single-tape model, needed by the other results; no novelty is claimed for it."
+
+classification:
+  arxiv:
+    - "cs.LO"
+    - "cs.CC"
+  msc2020:
+    - "68Q15"
+    - "03D15"
+    - "68V15"
+
+status:
+  scope: >-
+    Cobham's theorem in both directions for the machine model of NPCompleteness-Lean4; the
+    direction "safe recursion ⊆ Cobham's class" of Bellantoni–Cook (not the converse);
+    the universal interpreter, the normal form, Levin search, the reductions to positive
+    1-in-3-SAT and its NP-completeness. Statements equivalent to P = NP are stated as
+    reformulations only.
+  sorry_count: 0
+  sorry_in_definitions: 0
+  axioms:
+    - "propext"
+    - "Classical.choice"
+    - "Quot.sound"
+  main_results:
+    - declaration: "CobhamLean.cobham_iff_polyTime"
+      file: "CobhamLean/Solution.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+      comparator_config: "comparator.json"
+    - declaration: "CobhamLean.inP_iff_cobham"
+      file: "CobhamLean/Solution.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+    - declaration: "CobhamLean.cobham_iff_exists_wterm"
+      file: "CobhamLean/Solution.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+    - declaration: "CobhamLean.safe_to_cobham"
+      file: "CobhamLean/Solution.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+    - declaration: "CobhamLean.polyTime_universalSteps"
+      file: "CobhamLean/Solution.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+    - declaration: "CobhamLean.cobham_iff_normalForm"
+      file: "CobhamLean/Solution.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+    - declaration: "CobhamLean.exists_depth_normalForm"
+      file: "CobhamLean/Solution.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+    - declaration: "CobhamLean.cobham_levinT"
+      file: "CobhamLean/Solution.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+    - declaration: "CobhamLean.levinT_optimality"
+      file: "CobhamLean/Solution.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+    - declaration: "CobhamLean.polyRed_oneInThreeSAT"
+      file: "CobhamLean/Solution.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+    - declaration: "CobhamLean.threeSAT_polyRed_oneInThreeSAT"
+      file: "CobhamLean/Solution.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+    - declaration: "CobhamLean.oneInThreeSAT_np_complete"
+      file: "CobhamLean/Solution.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+    - declaration: "CobhamLean.pEqNP_oneInThreeSAT_levin"
+      file: "CobhamLean/Solution.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+    - declaration: "CobhamLean.polN_atomΓ_eq_proj"
+      file: "CobhamLean/Solution.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+    - declaration: "CobhamLean.pEqNP_iff_cobham_sat"
+      file: "CobhamLean/Solution.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+    - declaration: "CobhamLean.pEqNP_iff_exists_levinT"
+      file: "CobhamLean/Solution.lean"
+      sorry_count: 0
+      axioms:
+        - "propext"
+        - "Classical.choice"
+        - "Quot.sound"
+
+automation:
+  methods:
+    - method: "agent"
+      models:
+        - "Claude Opus 5.5 (Anthropic)"
+      framework: "Claude Code"
+      role: "Wrote essentially all the Lean, under the author's direction and review."
+
+fidelity:
+  divergences: >-
+    Words are lists of booleans; numbers are not used. Cobham's class is presented with a
+    unary pairing and a unary smash (|x # y| = |x||y|) instead of 2^(|x||y|); limited recursion
+    on notation takes its bound as a member of the class applied to the pair of arguments.
+    Polynomial time is that of the single-tape machine model of NPCompleteness-Lean4 with
+    bounds c(n+1)^k.
+
+review:
+  status: "self-assessed"
+  reviewers: []
+  notes: >-
+    Lean kernel check, axiom check, and a check that the Challenge statements appear verbatim in
+    the Solution (scripts/check.py).
+
+alignment:
+  namespace: "CobhamLean"
+  statements:
+    - source: "Cobham 1965: Cobham's class = polynomial-time functions"
+      lean: "CobhamLean.cobham_iff_polyTime"
+      module: "CobhamLean.Solution"
+      status: "proved"
+    - source: "Bellantoni–Cook 1992: safe recursion ⊆ polynomial time"
+      lean: "CobhamLean.safe_to_cobham"
+      module: "CobhamLean.Solution"
+      status: "proved"
+    - source: "Schaefer 1978: positive 1-in-3-SAT is NP-complete"
+      lean: "CobhamLean.oneInThreeSAT_np_complete"
+      module: "CobhamLean.Solution"
+      status: "proved"

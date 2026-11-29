@@ -1,0 +1,27 @@
+{
+  "challenge_module": "CobhamLean.Challenge",
+  "solution_module": "CobhamLean.Solution",
+  "theorem_names": [
+    "CobhamLean.cobham_iff_polyTime",
+    "CobhamLean.inP_iff_cobham",
+    "CobhamLean.cobham_iff_exists_wterm",
+    "CobhamLean.safe_to_cobham",
+    "CobhamLean.polyTime_universalSteps",
+    "CobhamLean.cobham_iff_normalForm",
+    "CobhamLean.exists_depth_normalForm",
+    "CobhamLean.cobham_levinT",
+    "CobhamLean.levinT_optimality",
+    "CobhamLean.polyRed_oneInThreeSAT",
+    "CobhamLean.threeSAT_polyRed_oneInThreeSAT",
+    "CobhamLean.oneInThreeSAT_np_complete",
+    "CobhamLean.pEqNP_oneInThreeSAT_levin",
+    "CobhamLean.polN_atomΓ_eq_proj",
+    "CobhamLean.pEqNP_iff_cobham_sat",
+    "CobhamLean.pEqNP_iff_exists_levinT"
+  ],
+  "permitted_axioms": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ]
+}
