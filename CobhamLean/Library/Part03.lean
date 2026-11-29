@@ -88,10 +88,6 @@ namespace Complexity.SATVerifier
 
 open Complexity.SAT
 
-/-- Interpret a finite certificate as an assignment, defaulting to false. -/
-def assignment (certificate : Word) : Assignment :=
-  fun i => certificate[i]?.getD false
-
 /-- Restrict an assignment to its first `n` values. -/
 def certificateOf (a : Assignment) (n : Nat) : Word :=
   List.ofFn (fun i : Fin n => a i.val)
@@ -109,12 +105,6 @@ theorem evalCNF_certificateOf (a : Assignment) (f : CNF) :
   apply Complexity.ThreeSAT.evalCNF_agrees (Complexity.ThreeSAT.input_below_bound f)
   intro i hi
   exact assignment_certificateOf a hi
-
-/-- Decode a word and check its clauses under the finite certificate. -/
-def verify (input certificate : Word) : Bool :=
-  match decode input with
-  | none => false
-  | some f => evalCNF (assignment certificate) f
 
 @[simp] theorem verify_encode (f : CNF) (certificate : Word) :
     verify (encode f) certificate = evalCNF (assignment certificate) f := by
@@ -4546,9 +4536,6 @@ theorem inNP_of_inP {L : Language} (h : InP L) : InNP L := by
 
 /-! ### `P = NP` and the Cook–Levin consequences -/
 
-/-- The proposition **P = NP** for this machine model (a `def`; never asserted). -/
-def PEqNP : Prop := InP = InNP
-
 theorem pEqNP_iff : PEqNP ↔ ∀ L, InNP L → InP L := by
   constructor
   · intro h L hL
@@ -4914,18 +4901,6 @@ theorem polyTime_keepInput {g : Word → Word} (hg : PolyTime g) :
 
 /-! ### Projections -/
 
-/-- First component of a `pairWords`-encoded word; `[]` if the word is not a pair. -/
-def pairFst (s : Word) : Word :=
-  match StackPair.decodePair s with
-  | some (x, _) => x
-  | none => []
-
-/-- Second component of a `pairWords`-encoded word; `[]` if the word is not a pair. -/
-def pairSnd (s : Word) : Word :=
-  match StackPair.decodePair s with
-  | some (_, y) => y
-  | none => []
-
 @[simp] theorem pairFst_pairWords (x y : Word) : pairFst (pairWords x y) = x := by
   simp [pairFst]
 
@@ -5237,13 +5212,6 @@ theorem polyTime_const (c : Word) : PolyTime (fun _ => c) := by
   | cons b c ih => exact polyTime_comp (polyTime_cons b) ih
 
 /-! ### Case split on the first bit -/
-
-/-- The case split on the first bit of a word. -/
-def headCase {A : Type} (x : Word) (e z o : A) : A :=
-  match x with
-  | [] => e
-  | false :: _ => z
-  | true :: _ => o
 
 open TapeToStacks in
 /-- Peek at the first bit, then run the simulation of `E`, `Z` or `O`. -/
@@ -6006,34 +5974,6 @@ namespace PNP.Machine.CobhamFP
 open Complexity PNP.Machine PNP.Machine.Pairing PNP.Machine.Arith PNP.Machine.Loops
 
 /-! ### The class -/
-
-/-- Limited recursion on notation, as a function of the parameter `y` and the recursion
-argument `x`: `F y [] = g y` and `F y (b :: x) = h_b (pairWords x (pairWords y (F y x)))`. -/
-def recNotation (g h₀ h₁ : Word → Word) (y : Word) : Word → Word
-  | [] => g y
-  | false :: x => h₀ (pairWords x (pairWords y (recNotation g h₀ h₁ y x)))
-  | true :: x => h₁ (pairWords x (pairWords y (recNotation g h₀ h₁ y x)))
-
-/-- The smash function, in unary: `pairWords x y ↦ 1^{|x| |y|}`. Only the length of the value
-matters; Cobham's `x # y = 2^{|x| |y|}` has length `|x| |y| + 1`. -/
-def smash (w : Word) : Word := List.replicate ((pairFst w).length * (pairSnd w).length) true
-
-/-- **Cobham's class** (unary presentation with pairing): the least class of word functions
-containing the identity, `[]`, the successors `b :: ·`, the projections `pairFst`, `pairSnd`
-and `smash`, closed under composition, pairing, and limited recursion on notation bounded by
-a member of the class. -/
-inductive Cobham : (Word → Word) → Prop
-  | id : Cobham fun x => x
-  | nil : Cobham fun _ => []
-  | cons (b : Bool) : Cobham fun x => b :: x
-  | fst : Cobham pairFst
-  | snd : Cobham pairSnd
-  | smash : Cobham smash
-  | comp {f g : Word → Word} : Cobham f → Cobham g → Cobham fun x => f (g x)
-  | pair {f g : Word → Word} : Cobham f → Cobham g → Cobham fun x => pairWords (f x) (g x)
-  | lrn {g h₀ h₁ k : Word → Word} : Cobham g → Cobham h₀ → Cobham h₁ → Cobham k →
-      (∀ x y, (recNotation g h₀ h₁ y x).length ≤ (k (pairWords x y)).length) →
-      Cobham fun w => recNotation g h₀ h₁ (pairSnd w) (pairFst w)
 
 /-! ### Output lengths of polynomial-time maps -/
 

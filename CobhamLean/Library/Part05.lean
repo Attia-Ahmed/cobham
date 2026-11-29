@@ -5099,18 +5099,6 @@ theorem not_pEqNP_iff_sizeCurve_leOneLeTwoSAT_unbounded :
 def bitIndex (a b c : Bool) : Fin 8 :=
   ⟨4 * a.toNat + 2 * b.toNat + c.toNat, by cases a <;> cases b <;> cases c <;> decide⟩
 
-/-- **Positive 1-in-3**, the ternary Boolean relation `{001, 010, 100}`, indexed by `bitIndex`.
-Read from index `7` down to index `0` its truth table is `00010110` (`oneInThree_table`).
-
-Schaefer's dichotomy theorem (T. J. Schaefer, *The complexity of satisfiability problems*,
-STOC 1978, Theorem 2.1) classifies Boolean constraint languages: satisfiability is in P when
-every relation is 0-valid, 1-valid, Horn, dual Horn, affine, or bijunctive (expressible by
-2-clauses), and NP-complete otherwise. Every binary relation is bijunctive, so arity 2 gives
-P; positive 1-in-3 is ternary and in none of the six classes, so 1-in-3-SAT is NP-complete.
-Schaefer's theorem is cited here, not formalized. -/
-def oneInThree (i : Fin 8) : Bool :=
-  i.val == 1 || i.val == 2 || i.val == 4
-
 theorem oneInThree_table :
     List.ofFn (fun i : Fin 8 => oneInThree i.rev) =
       [false, false, false, true, false, true, true, false] := by
@@ -5181,23 +5169,6 @@ namespace PNP.Machine.Atom
 open Complexity Complexity.SAT
 
 /-! ### The language -/
-
-/-- Exactly one literal of `c` is true under `a`. -/
-def ExactlyOne (a : Assignment) (c : Clause) : Prop :=
-  (c.map (evalLiteral a)).count true = 1
-
-/-- Every clause has exactly three literals, on three distinct variables, all positive. -/
-def IsPositiveThreeCNF (f : CNF) : Prop :=
-  ∀ c ∈ f, c.length = 3 ∧ (c.map Literal.var).Nodup ∧ ∀ l ∈ c, l.positive = true
-
-/-- Some assignment makes exactly one literal true in every clause. -/
-def OneInThreeSatisfiable (f : CNF) : Prop :=
-  ∃ a, ∀ c ∈ f, ExactlyOne a c
-
-/-- **Positive 1-in-3-SAT**: the codes `SAT.encode f` of positive exactly-3 formulas `f` with
-an assignment making exactly one variable true in every clause. -/
-def OneInThreeSAT (input : List Bool) : Prop :=
-  ∃ f, encode f = input ∧ IsPositiveThreeCNF f ∧ OneInThreeSatisfiable f
 
 theorem oneInThreeSAT_encode_iff (f : CNF) :
     OneInThreeSAT (encode f) ↔ IsPositiveThreeCNF f ∧ OneInThreeSatisfiable f := by

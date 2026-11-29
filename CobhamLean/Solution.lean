@@ -12,9 +12,10 @@ public import CobhamLean.Library
 # Cobham's theorem in Lean: proofs of the main statements
 
 The statements of the main results, proved from the library. The statements are those of
-`CobhamLean/Challenge.lean`, verbatim. All definitions are those of `CobhamLean/Library.lean`, the
-generated, `sorry`-free library (split into `CobhamLean/Library/Part*.lean`); the ones a reader must check to trust these
-statements are listed in `README.md`.
+`CobhamLean/Challenge.lean`, verbatim. The definitions they use are those of
+`CobhamLean/Defs.lean` (repeated verbatim in `CobhamLean/Challenge.lean`), on which the
+generated, `sorry`-free library `CobhamLean/Library.lean` (split into
+`CobhamLean/Library/Part*.lean`) builds; they are listed in `README.md`.
 -/
 
 @[expose] public section

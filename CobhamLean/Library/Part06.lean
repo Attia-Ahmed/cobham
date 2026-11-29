@@ -1267,40 +1267,12 @@ namespace PNP.Machine.Schaefer
 
 /-! ### Relations and templates -/
 
-/-- The big-endian value of a bit list: `bitsVal [a, b, c] = 4a + 2b + c`. -/
-def bitsVal : List Bool → ℕ
-  | [] => 0
-  | b :: l => b.toNat * 2 ^ l.length + bitsVal l
-
-theorem bitsVal_lt : ∀ l : List Bool, bitsVal l < 2 ^ l.length
-  | [] => by simp [bitsVal]
-  | b :: l => by
-    have h := bitsVal_lt l
-    have hb : b.toNat ≤ 1 := by cases b <;> simp
-    simp only [bitsVal, List.length_cons, pow_succ]
-    nlinarith
-
-/-- A Boolean relation of arity at most `3`, given by its truth table. -/
-structure BRel where
-  /-- The arity. -/
-  arity : ℕ
-  arity_le : arity ≤ 3
-  /-- The truth table, indexed by `bitsVal`. -/
-  table : Fin (2 ^ arity) → Bool
-
-/-- Membership of a bit tuple in a relation (`false` on tuples of the wrong length). -/
-def BRel.eval (R : BRel) (t : List Bool) : Bool :=
-  if h : t.length = R.arity then R.table ⟨bitsVal t, h ▸ bitsVal_lt t⟩ else false
-
 theorem BRel.length_of_eval {R : BRel} {t : List Bool} (h : R.eval t = true) :
     t.length = R.arity := by
   unfold BRel.eval at h
   split at h
   · assumption
   · exact absurd h (by simp)
-
-/-- A Boolean template: a finite list of relations of arity at most `3`. -/
-abbrev Template := List BRel
 
 /-- The relation of arity `k` whose table at index `i` is `f i`. -/
 def BRel.ofFun (k : ℕ) (hk : k ≤ 3) (f : ℕ → Bool) : BRel := ⟨k, hk, fun i => f i.val⟩
@@ -1425,16 +1397,9 @@ theorem schaeferTractable_iff (Γ : Template) : SchaeferTractable Γ ↔ schaefe
 
 /-! ### Positive 1-in-3-SAT and the three control templates -/
 
-/-- **Positive 1-in-3-SAT**: positive 1-in-3, `{001, 010, 100}`, with the table `oneInThree` of
-`Machine/SizeCurve.lean`. -/
-def atomRel : BRel := ⟨3, le_rfl, CobhamFP.oneInThree⟩
-
 theorem atomRel_eval (a b c : Bool) :
     atomRel.eval [a, b, c] = CobhamFP.oneInThree (CobhamFP.bitIndex a b c) := by
   cases a <;> cases b <;> cases c <;> rfl
-
-/-- Positive 1-in-3-SAT template `{oneInThree}`. -/
-def atomΓ : Template := [atomRel]
 
 /-- `x` (unary, table `10` from index `1` down). -/
 def posRel : BRel := .ofFun 1 (by omega) fun i => i == 1
@@ -2709,20 +2674,6 @@ namespace PNP.Machine.BoolLP
 open Complexity Complexity.SAT PNP.Machine PNP.Machine.Schaefer PNP.Machine.Atom
 
 /-! ### Polymorphisms of arbitrary arity -/
-
-/-- The `j`-th column of the matrix whose rows are `rows`. -/
-def column {m : ℕ} (rows : Fin m → List Bool) (j : ℕ) : Fin m → Bool :=
-  fun i => (rows i).getD j false
-
-/-- The `m`-ary operation `f` preserves `R`: for any `m` tuples of `R` (the rows), the tuple
-obtained by applying `f` to each column is in `R`. -/
-def PreservesN (m : ℕ) (f : (Fin m → Bool) → Bool) (R : BRel) : Prop :=
-  ∀ rows : Fin m → List Bool, (∀ i, R.eval (rows i) = true) →
-    R.eval ((List.range R.arity).map fun j => f (column rows j)) = true
-
-/-- `f` is an `m`-ary polymorphism of `Γ`. -/
-def PolN (m : ℕ) (Γ : Template) (f : (Fin m → Bool) → Bool) : Prop :=
-  ∀ R ∈ Γ, PreservesN m f R
 
 /-- `f` is symmetric: invariant under every permutation of its arguments. -/
 def IsSymmetricOp {m : ℕ} (f : (Fin m → Bool) → Bool) : Prop :=

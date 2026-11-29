@@ -32,13 +32,21 @@ other results are stated in.
 
 ## Files
 
-- `CobhamLean/Challenge.lean`: the 16 main statements, each proved by `sorry`.
+- `CobhamLean/Defs.lean`: every definition the 16 main statements use, directly or through
+  other definitions (108 declarations, about 500 lines), and the one lemma used inside a
+  definition body (`PNP.Machine.Schaefer.bitsVal_lt`). It imports only `Mathlib`; the library
+  builds on it.
+- `CobhamLean/Challenge.lean`: imports only `Mathlib`; a verbatim copy of the body of
+  `CobhamLean/Defs.lean`, then the 16 main statements, each proved by `sorry`. Comparator
+  compiles it alone, so it may not import any project file; since the Solution's definitions
+  come from `CobhamLean.Defs`, both sides declare the same constants.
 - `CobhamLean/Solution.lean`: the same statements, verbatim, proved from the library.
 - `CobhamLean/Library.lean` and `CobhamLean/Library/Part01.lean` … `Part06.lean`: the whole
   development, generated (162 source files in dependency order, 106 of them vendored, plus an
-  empty entry module). `Library.lean` publicly imports the six parts and carries the bundle
-  notes and the provenance table (source file → part and line range); each part publicly
-  imports the previous one, the first imports only `Mathlib`. It was produced by a bundling
+  empty entry module), minus the definitions moved to `CobhamLean/Defs.lean`. `Library.lean`
+  publicly imports the six parts and carries the bundle notes and the provenance table (source
+  file → part and line range); each part publicly imports the previous one, the first imports
+  `Mathlib` and `CobhamLean.Defs`. It was produced by a bundling
   script that is not part of this release, then split at source-file boundaries into parts of
   under 8,000 lines (the only code change of the split: the generated resets of Lean's
   `match`-auxiliary cache are dropped, since a module cannot reach that private extension); its
@@ -49,14 +57,17 @@ other results are stated in.
   the 16 theorem names, `permitted_axioms`).
 - `scripts/check.py`: local checker. Compiles Challenge and Solution, checks that every
   `.lean` file has at most 10,000 lines and begins with `module`, that every Solution theorem
-  has the Challenge's statement text, runs `#print axioms`, and runs
+  has the Challenge's statement text, that the Challenge imports only Lean core and `Mathlib`
+  and begins with the body of `CobhamLean/Defs.lean` verbatim, runs `#print axioms`, and runs
   `lake comparator` on the exports when `leanexport` is available.
 - `formalization.yaml`: metadata.
 - `licenses/`: licences of the vendored sources.
 
 ## Definitions to check
 
-The statements use only these definitions of the library:
+The statements use only these definitions, all in `CobhamLean/Defs.lean` and, verbatim, at
+the top of `CobhamLean/Challenge.lean` (with the auxiliary definitions they are built from,
+in the same files):
 
 The vendored definitions come from a library whose README states that no human has reviewed
 its mathematics; check them against the textbook

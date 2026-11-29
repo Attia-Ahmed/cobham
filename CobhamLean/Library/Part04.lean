@@ -2830,10 +2830,6 @@ open Complexity PNP.Machine
 
 /-! ### Program words and their machines -/
 
-/-- The `i`-th word in length-then-binary order: the binary digits of `i + 1`, least
-significant first, without the leading one. -/
-def wordOfNat (i : ℕ) : Word := (Nat.bits (i + 1)).dropLast
-
 /-- The lengths of the maximal `true`-blocks of a word, read as a list of numbers. -/
 def blocks (w : Word) : List ℕ := (w.splitOn false).map List.length
 
@@ -2895,10 +2891,6 @@ output is a certificate accepted by `SATVerifier.verify`. -/
 def levin (C K : ℕ) (φ : Word) : Word :=
   let T := budget C K φ.length
   [(List.range (Nat.size T)).any fun i => tryProgram φ (T / 2 ^ (i + 1)) i]
-
-/-- The intended value: the one-bit indicator of SAT (classical decision, as in
-`pEqNP_iff_cobham_sat`). -/
-noncomputable def satBit (φ : Word) : Word := [@decide (SAT.SAT φ) (Classical.propDecidable _)]
 
 /-! ### Soundness -/
 
@@ -3062,19 +3054,6 @@ open Complexity PNP.Machine PNP.Machine.Pairing PNP.Machine.Arith PNP.Machine.Lo
 
 /-! ### Clamped limited recursion on notation -/
 
-/-- Base value of the clamped recursion: `g y` truncated to `|k (pairWords [] y)|`. -/
-def clampG (g k : Word → Word) (y : Word) : Word := (g y).take (k (pairWords [] y)).length
-
-/-- Step of the clamped recursion with the bit `b`: on `z = pairWords x (pairWords y a)`, the
-value `h z` truncated to `|k (pairWords (b :: x) y)|`. -/
-def clampH (b : Bool) (h k : Word → Word) (z : Word) : Word :=
-  (h z).take (k (pairWords (b :: pairFst z) (pairFst (pairSnd z)))).length
-
-/-- Clamped limited recursion on notation: `recNotation` with every value truncated to the
-length of the bounding function. -/
-def clampRec (g h₀ h₁ k : Word → Word) (y : Word) : Word → Word :=
-  recNotation (clampG g k) (clampH false h₀ k) (clampH true h₁ k) y
-
 /-- The clamped recursion satisfies the length side condition of `Cobham.lrn`. -/
 theorem length_clampRec_le (g h₀ h₁ k : Word → Word) (x y : Word) :
     (clampRec g h₀ h₁ k y x).length ≤ (k (pairWords x y)).length := by
@@ -3118,32 +3097,7 @@ theorem cobham_clampRec {g h₀ h₁ k : Word → Word} (hg : Cobham g) (hh₀ :
 
 /-! ### Terms and the evaluator -/
 
-/-- Syntactic Cobham programs: one constructor per constructor of `Cobham`. -/
-inductive WTerm
-  | id
-  | nil
-  | cons (b : Bool)
-  | fst
-  | snd
-  | smash
-  | comp (f g : WTerm)
-  | pair (f g : WTerm)
-  | lrn (g h₀ h₁ k : WTerm)
-  deriving DecidableEq, Repr
-
 namespace WTerm
-
-/-- The universal evaluator. `lrn` is evaluated with the clamped rule `clampRec`. -/
-def eval : WTerm → Word → Word
-  | id => fun x => x
-  | nil => fun _ => []
-  | cons b => fun x => b :: x
-  | fst => pairFst
-  | snd => pairSnd
-  | smash => CobhamFP.smash
-  | comp f g => fun x => f.eval (g.eval x)
-  | pair f g => fun x => pairWords (f.eval x) (g.eval x)
-  | lrn g h₀ h₁ k => fun w => clampRec g.eval h₀.eval h₁.eval k.eval (pairSnd w) (pairFst w)
 
 end WTerm
 
@@ -3225,27 +3179,6 @@ theorem length_encode (t : WTerm) : t.encode.length = 4 * t.size := by
   | lrn g h₀ h₁ k ihg ih₀ ih₁ ihk => simp [encode, size, ihg, ih₀, ih₁, ihk]; ring
   | _ => rfl
 
-/-- Decode one term from the front of a word, with fuel bounding the number of nodes on a
-branch; returns the term and the rest of the word. -/
-def decodeAux : ℕ → Word → Option (WTerm × Word)
-  | 0, _ => none
-  | _ + 1, false :: false :: false :: false :: r => some (id, r)
-  | _ + 1, false :: false :: false :: true :: r => some (nil, r)
-  | _ + 1, false :: false :: true :: false :: r => some (cons false, r)
-  | _ + 1, false :: false :: true :: true :: r => some (cons true, r)
-  | _ + 1, false :: true :: false :: false :: r => some (fst, r)
-  | _ + 1, false :: true :: false :: true :: r => some (snd, r)
-  | _ + 1, false :: true :: true :: false :: r => some (smash, r)
-  | n + 1, false :: true :: true :: true :: r =>
-    (decodeAux n r).bind fun p => (decodeAux n p.2).map fun q => (comp p.1 q.1, q.2)
-  | n + 1, true :: false :: false :: false :: r =>
-    (decodeAux n r).bind fun p => (decodeAux n p.2).map fun q => (pair p.1 q.1, q.2)
-  | n + 1, true :: false :: false :: true :: r =>
-    (decodeAux n r).bind fun p => (decodeAux n p.2).bind fun q =>
-      (decodeAux n q.2).bind fun u => (decodeAux n u.2).map fun v =>
-        (lrn p.1 q.1 u.1 v.1, v.2)
-  | _ + 1, _ => none
-
 theorem decodeAux_encode_append (t : WTerm) :
     ∀ (n : ℕ) (r : Word), t.size ≤ n → decodeAux n (t.encode ++ r) = some (t, r) := by
   induction t with
@@ -3289,12 +3222,6 @@ theorem decodeAux_encode_append (t : WTerm) :
     obtain ⟨n, rfl⟩ : ∃ m, n = m + 1 := ⟨n - 1, by simp [size] at hn; omega⟩
     rfl
 
-/-- Decode a whole word: one term, nothing left over. -/
-def decode (w : Word) : Option WTerm :=
-  match decodeAux w.length w with
-  | some (t, []) => some t
-  | _ => none
-
 theorem decode_encode (t : WTerm) : decode t.encode = some t := by
   have h := decodeAux_encode_append t t.encode.length [] (by rw [length_encode]; omega)
   rw [List.append_nil] at h
@@ -3337,9 +3264,6 @@ theorem wordOfNat_surjective : Function.Surjective Levin.wordOfNat :=
   fun w => ⟨natOfWord w - 1, wordOfNat_natOfWord w⟩
 
 namespace WTerm
-
-/-- The `i`-th term: decode the `i`-th word, defaulting to `id`. -/
-def ofNat (i : ℕ) : WTerm := (decode (Levin.wordOfNat i)).getD id
 
 theorem ofNat_natOfWord_encode (t : WTerm) : ofNat (natOfWord t.encode - 1) = t := by
   simp [ofNat, wordOfNat_natOfWord, decode_encode]
@@ -3616,9 +3540,6 @@ open Complexity PNP.Machine PNP.Machine.Pairing PNP.Machine.Arith
 
 /-! ### Budgets -/
 
-/-- Spend `c` units of the budget `n`, failing if `c > n`. -/
-def tick (c n : ℕ) : Option ℕ := if c ≤ n then some (n - c) else none
-
 theorem tick_bind_tick {β : Type} (a b n : ℕ) (k : ℕ → Option β) :
     (tick a n).bind (fun m => (tick b m).bind k) = (tick (a + b) n).bind k := by
   unfold tick
@@ -3647,27 +3568,12 @@ theorem tick_map_bind {β : Type} (a n : ℕ) (v : Word) (k : Word × ℕ → Op
     ((tick a n).map fun m => (v, m)).bind k = (tick a n).bind fun m => k (v, m) := by
   cases tick a n <;> rfl
 
-/-- A clocked computation: input and budget to value and unspent budget. -/
-abbrev Clocked := Word → ℕ → Option (Word × ℕ)
-
 /-- `F` computes `f` at cost `c`: it succeeds iff the budget covers `c x`, and then returns
 `f x` and the remainder. -/
 def ExactFor (F : Clocked) (f : Word → Word) (c : Word → ℕ) : Prop :=
   ∀ x n, F x n = (tick (c x) n).map fun m => (f x, m)
 
 /-! ### Clocked limited recursion -/
-
-/-- One clamped recursion value from a step value: call the bound `K` at `z` and truncate. -/
-def clampStep (K : Clocked) (z : Word) (p : Word × ℕ) : Option (Word × ℕ) :=
-  (K z p.2).map fun r => (p.1.take r.1.length, r.2)
-
-/-- Clocked clamped recursion on notation: each round is charged `1`, then the step function
-and the bound. -/
-def recSteps (G H₀ H₁ K : Clocked) (y : Word) : Word → ℕ → Option (Word × ℕ)
-  | [], n => (G y n).bind (clampStep K (pairWords [] y))
-  | b :: x, n => (recSteps G H₀ H₁ K y x n).bind fun p => (tick 1 p.2).bind fun m =>
-      ((cond b H₁ H₀) (pairWords x (pairWords y p.1)) m).bind
-        (clampStep K (pairWords (b :: x) y))
 
 /-- Cost of the clocked clamped recursion; `F` is the value of the recursion. -/
 def lrnSteps (cg ch₀ ch₁ ck : Word → ℕ) (F : Word → Word → Word) (y : Word) : Word → ℕ
@@ -3711,26 +3617,6 @@ namespace WTerm
 
 /-! ### The step-counting evaluator -/
 
-/-- A base function, charged `1 + |x| + |f x|`. -/
-def leaf (f : Word → Word) : Clocked := fun x n =>
-  (tick (1 + x.length + (f x).length) n).map fun m => (f x, m)
-
-/-- The step-counting clocked evaluator: budget threaded through the computation. -/
-def run : WTerm → Clocked
-  | id => leaf fun x => x
-  | nil => leaf fun _ => []
-  | cons b => leaf fun x => b :: x
-  | fst => leaf pairFst
-  | snd => leaf pairSnd
-  | smash => leaf CobhamFP.smash
-  | comp f g => fun x n => (tick (1 + x.length) n).bind fun m =>
-      (g.run x m).bind fun p => f.run p.1 p.2
-  | pair f g => fun x n => (tick (1 + x.length) n).bind fun m =>
-      (f.run x m).bind fun p => (g.run x p.2).bind fun q =>
-        (tick (pairWords p.1 q.1).length q.2).map fun r => (pairWords p.1 q.1, r)
-  | lrn g h₀ h₁ k => fun w n => (tick (1 + w.length) n).bind fun m =>
-      recSteps g.run h₀.run h₁.run k.run (pairSnd w) (pairFst w) m
-
 /-- Total work of evaluating `t` on `x`, as charged by `run`. -/
 def stepCost : WTerm → Word → ℕ
   | comp f g, x => 1 + x.length + (g.stepCost x + f.stepCost (g.eval x))
@@ -3766,9 +3652,6 @@ theorem run_eq (t : WTerm) : ExactFor t.run t.eval t.stepCost := by
     intro w n
     simp only [run, recSteps_exact ihg ih₀ ih₁ ihk, tick_bind_tick_map]
     rfl
-
-/-- The step-counting clocked evaluator, value only. -/
-def evalSteps (fuel : ℕ) (t : WTerm) (x : Word) : Option Word := (t.run x fuel).map Prod.fst
 
 theorem evalSteps_eq (fuel : ℕ) (t : WTerm) (x : Word) :
     evalSteps fuel t x = if t.stepCost x ≤ fuel then some (t.eval x) else none := by
@@ -4037,38 +3920,6 @@ polytime functions*, ITP 2011, formalize both characterizations in Coq and prove
 
 namespace PNP.Machine.CobhamFP.SafeRec
 open Complexity PNP.Machine PNP.Machine.Pairing PNP.Machine.Arith
-
-/-- Safe-recursion terms of type `(n;s)`: `n` normal, then `s` safe arguments. -/
-inductive SafeTerm : ℕ → ℕ → Type
-  | zero : SafeTerm 0 0
-  | s0 : SafeTerm 0 1
-  | s1 : SafeTerm 0 1
-  | p : SafeTerm 0 1
-  | cnd : SafeTerm 0 4
-  | proj (n s : ℕ) (i : Fin (n + s)) : SafeTerm n s
-  | scomp {n s k l : ℕ} (h : SafeTerm k l) (rs : Fin k → SafeTerm n 0)
-      (ts : Fin l → SafeTerm n s) : SafeTerm n s
-  | srec {n s : ℕ} (g : SafeTerm n s) (h₀ h₁ : SafeTerm (n + 1) (s + 1)) : SafeTerm (n + 1) s
-
-/-- The recursion pattern of `srec` on the recursion word: `[] ↦ G`, `b :: y ↦ H b y (rec y)`. -/
-def srecFold (G : Word) (H : Bool → Word → Word → Word) : Word → Word
-  | [] => G
-  | b :: y => H b y (srecFold G H y)
-
-/-- The evaluator, as `kernel.bc_eval`. -/
-def eval : {n s : ℕ} → SafeTerm n s → (Fin n → Word) → (Fin s → Word) → Word
-  | _, _, .zero, _, _ => []
-  | _, _, .s0, _, ys => false :: ys 0
-  | _, _, .s1, _, ys => true :: ys 0
-  | _, _, .p, _, ys => (ys 0).tail
-  | _, _, .cnd, _, ys => headCase (ys 0) (ys 1) (ys 2) (ys 3)
-  | _, _, .proj _ _ i, xs, ys => Fin.append xs ys i
-  | _, _, .scomp h rs ts, xs, ys =>
-      eval h (fun j => eval (rs j) xs Fin.elim0) (fun j => eval (ts j) xs ys)
-  | _, _, .srec g h₀ h₁, xs, ys =>
-      srecFold (eval g (Fin.tail xs) ys)
-        (fun b y acc => bif b then eval h₁ (Fin.cons y (Fin.tail xs)) (Fin.snoc ys acc)
-          else eval h₀ (Fin.cons y (Fin.tail xs)) (Fin.snoc ys acc)) (xs 0)
 
 
 /-! ### Length bookkeeping -/
@@ -4400,13 +4251,6 @@ def encTuple : {m : ℕ} → (Fin m → Word) → Word
   | 1, a => a 0
   | _ + 2, a => pairWords (a 0) (encTuple (Fin.tail a))
 
-/-- The `i`-th argument of a tuple of `m`: `pairSnd` `i` times, then `pairFst` unless `i` is
-the last index. -/
-def decArg : (m : ℕ) → Fin m → Word → Word
-  | 1, _, w => w
-  | _ + 2, ⟨0, _⟩, w => pairFst w
-  | m + 2, ⟨i + 1, h⟩, w => decArg (m + 1) ⟨i, by omega⟩ (pairSnd w)
-
 theorem cobham_decArg : ∀ (m : ℕ) (i : Fin m), Cobham (decArg m i)
   | 1, _ => Cobham.id
   | _ + 2, ⟨0, _⟩ => Cobham.fst
@@ -4420,10 +4264,6 @@ theorem decArg_encTuple : ∀ (m : ℕ) (a : Fin m → Word) (i : Fin m), decArg
       simp only [decArg, encTuple, pairSnd_pairWords]
       rw [decArg_encTuple (m + 1) (Fin.tail a) ⟨i, by omega⟩]
       rfl
-
-/-- The decoded safe-term function on one word: normal arguments first, then safe ones. -/
-def evalW {n s : ℕ} (t : SafeTerm n s) (w : Word) : Word :=
-  eval t (fun i => decArg (n + s) (Fin.castAdd s i) w) (fun j => decArg (n + s) (Fin.natAdd n j) w)
 
 /-- **Safe-to-Cobham translation, no bound hypotheses.** -/
 theorem safe_to_cobham {n s : ℕ} (t : SafeTerm n s) : Cobham (evalW t) :=
@@ -5957,16 +5797,6 @@ namespace PNP.Machine.CobhamFP
 
 open Complexity PNP.Machine PNP.Machine.Pairing PNP.Machine.Arith PNP.Machine.Loops
 
-/-- `Option Word` as a word: `none ↦ []`, `some v ↦ true :: v`. -/
-def optWord : Option Word → Word
-  | none => []
-  | some v => true :: v
-
-/-- The universal step-clocked interpreter as a word function. -/
-def universalSteps (w : Word) : Word :=
-  optWord (WTerm.evalSteps (pairSnd (pairSnd w)).length
-    ((WTerm.decode (pairFst w)).getD WTerm.id) (pairFst (pairSnd w)))
-
 /-- On a genuine code with enough budget the interpreter returns the value of `eval`. -/
 theorem universalSteps_encode (t : WTerm) (x u : Word) (hu : t.stepCost x ≤ u.length) :
     universalSteps (pairWords t.encode (pairWords x u)) = true :: t.eval x := by
@@ -6295,23 +6125,6 @@ theorem lengthPoly_satBit : LengthPoly satIndicator :=
 
 /-! ### Stages: derivations of bounded depth -/
 
-/-- `CobhamDepth k f`: `f` has a Cobham derivation of depth `≤ k`. -/
-inductive CobhamDepth : ℕ → (Word → Word) → Prop
-  | id (k : ℕ) : CobhamDepth k fun x => x
-  | nil (k : ℕ) : CobhamDepth k fun _ => []
-  | cons (k : ℕ) (b : Bool) : CobhamDepth k fun x => b :: x
-  | fst (k : ℕ) : CobhamDepth k pairFst
-  | snd (k : ℕ) : CobhamDepth k pairSnd
-  | smash (k : ℕ) : CobhamDepth k smash
-  | comp {k : ℕ} {f g : Word → Word} : CobhamDepth k f → CobhamDepth k g →
-      CobhamDepth (k + 1) fun x => f (g x)
-  | pair {k : ℕ} {f g : Word → Word} : CobhamDepth k f → CobhamDepth k g →
-      CobhamDepth (k + 1) fun x => pairWords (f x) (g x)
-  | lrn {k : ℕ} {g h₀ h₁ b : Word → Word} : CobhamDepth k g → CobhamDepth k h₀ →
-      CobhamDepth k h₁ → CobhamDepth k b →
-      (∀ x y, (recNotation g h₀ h₁ y x).length ≤ (b (pairWords x y)).length) →
-      CobhamDepth (k + 1) fun w => recNotation g h₀ h₁ (pairSnd w) (pairFst w)
-
 theorem CobhamDepth.succ {k : ℕ} {f : Word → Word} (h : CobhamDepth k f) :
     CobhamDepth (k + 1) f := by
   induction h with
@@ -6417,13 +6230,7 @@ namespace PNP.Machine.CobhamFP
 
 open Complexity PNP.Machine PNP.Machine.Pairing PNP.Machine.Arith PNP.Machine.Loops
 
-/-- Read off the value of `universalSteps`: `[] ↦ []` (budget exhausted), `true :: v ↦ v`. -/
-def optDecode (w : Word) : Word := w.tail
-
 @[simp] theorem optDecode_optWord_some (v : Word) : optDecode (optWord (some v)) = v := rfl
-
-/-- The polynomial clock `1^{a (|x| + 1)^e}`. -/
-def clockWord (a e : ℕ) (x : Word) : Word := List.replicate (powerBound a e x.length) true
 
 @[simp] theorem length_clockWord (a e : ℕ) (x : Word) :
     (clockWord a e x).length = powerBound a e x.length := List.length_replicate ..
@@ -6436,9 +6243,6 @@ theorem polyTime_clockWord (a e : ℕ) : PolyTime (clockWord a e) := by
 
 theorem cobham_clockWord (a e : ℕ) : Cobham (clockWord a e) :=
   cobham_of_polyTime (polyTime_clockWord a e)
-
-/-- The universal reader: interpreter followed by `optDecode`. -/
-def univOut (w : Word) : Word := optDecode (universalSteps w)
 
 theorem polyTime_univOut : PolyTime univOut :=
   polyTime_comp (g := List.tail) (f := universalSteps) polyTime_tail polyTime_universalSteps
@@ -6578,18 +6382,6 @@ theorem cobham_wordOfNat_length : Cobham (fun u => wordOfNat u.length) := by
   simp [wordOfNat_eq_iterate]
 
 /-! ### The term-form clocked search -/
-
-/-- Run term `i` on `φ` with `fuel` steps; `true` iff it returns a certificate accepted by the
-SAT verifier. -/
-def tryTerm (φ : Word) (fuel i : ℕ) : Bool :=
-  match WTerm.evalSteps fuel (WTerm.ofNat i) φ with
-  | some v => SATVerifier.verify φ v
-  | none => false
-
-/-- **Clocked search over Cobham terms**: terms `i < |φ| + C`, each with budget
-`C (|φ| + 1)^K`; `[true]` iff some term outputs a certificate accepted by the verifier. -/
-def levinT (C K : ℕ) (φ : Word) : Word :=
-  [(List.range (φ.length + C)).any fun i => tryTerm φ (powerBound C K φ.length) i]
 
 theorem sat_of_tryTerm {φ : Word} {fuel i : ℕ} (h : tryTerm φ fuel i = true) : SAT.SAT φ := by
   unfold tryTerm at h
@@ -6823,10 +6615,6 @@ open Complexity PNP.Machine PNP.Machine.Pairing PNP.Machine.OneWay
 noncomputable section
 
 /-! ### Entry points -/
-
-/-- The one-bit indicator of a language (classical decision). -/
-noncomputable def indicator (L : Language) (x : Word) : Word :=
-  [@decide (L x) (Classical.propDecidable _)]
 
 theorem satIndicator_eq_indicator : satIndicator = indicator SAT.SAT := rfl
 

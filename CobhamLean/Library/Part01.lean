@@ -7,6 +7,7 @@ Authors: Attia Ahmed
 module
 
 public import Mathlib
+public import CobhamLean.Defs
 
 /-!
 # Generated library, part 1 of 6
@@ -42,55 +43,7 @@ bits beginning at the final head position, ending at the first non-bit symbol.
 
 namespace Complexity
 
-/-- Tape symbols: the blank, the two bits, and a separator `sep` (a work symbol). -/
-inductive Symbol where
-  | blank | bit (value : Bool) | sep
-  deriving DecidableEq, Repr
-
-/-- A head movement: one cell left, none, or one cell right. -/
-inductive Move where
-  | left | stay | right
-  deriving DecidableEq, Repr
-
-/-- A two-way infinite tape: `right` is the scanned cell and the cells to its right,
-`left` the cells to its left, nearest first; all other cells are blank. -/
-structure Tape where
-  left : List Symbol
-  right : List Symbol
-  deriving DecidableEq, Repr
-
 namespace Tape
-
-/-- The scanned symbol (blank beyond the stored cells). -/
-def read (t : Tape) : Symbol := t.right.headD .blank
-
-/-- Overwrite the scanned cell with `a`. -/
-def write (a : Symbol) (t : Tape) : Tape :=
-  { t with right := a :: t.right.drop 1 }
-
-/-- Move the head by `d`, storing a blank cell when it moves past the stored cells. -/
-def move (d : Move) (t : Tape) : Tape :=
-  match d with
-  | .stay => t
-  | .left =>
-    match t.left with
-    | [] => ⟨[], .blank :: t.right⟩
-    | a :: rest => ⟨rest, a :: t.right⟩
-  | .right =>
-    match t.right with
-    | [] => ⟨.blank :: t.left, []⟩
-    | a :: rest => ⟨a :: t.left, rest⟩
-
-/-- The tape holding `input` as bits, head on its first cell, blank elsewhere. -/
-def ofInput (input : List Bool) : Tape := ⟨[], input.map Symbol.bit⟩
-
-/-- The longest prefix of a symbol list made of bits, as a binary word. -/
-def bits : List Symbol → List Bool
-  | .bit b :: rest => b :: bits rest
-  | _ => []
-
-/-- The output: the bits from the head rightwards, up to the first non-bit cell. -/
-def output (t : Tape) : List Bool := bits t.right
 
 /-- Number of explicitly represented cells; this includes stored blank cells. -/
 def size (t : Tape) : Nat := t.left.length + t.right.length
@@ -137,12 +90,6 @@ theorem move_write_size_le (a : Symbol) (d : Move) (t : Tape) :
 
 end Tape
 
-/-- An instruction: `halt b` (`true` accepts), or write, move, and enter state `next`. -/
-inductive Instruction (states : Nat) where
-  | halt (decision : Bool)
-  | step (write : Symbol) (move : Move) (next : Fin states)
-  deriving DecidableEq, Repr
-
 /-- Relabel finite-control states, leaving every physical tape operation and
 the Boolean halting result unchanged. -/
 def Instruction.mapState {n m : Nat} (rename : Fin n → Fin m) :
@@ -150,41 +97,11 @@ def Instruction.mapState {n m : Nat} (rename : Fin n → Fin m) :
   | .halt b => .halt b
   | .step a d q => .step a d (rename q)
 
-/-- A deterministic single-tape Turing machine: control states `Fin (states + 1)`,
-a start state, and an instruction for every control state and scanned symbol. -/
-structure Machine where
-  states : Nat
-  start : Fin (states + 1)
-  code : Fin (states + 1) → Symbol → Instruction (states + 1)
-
-/-- A configuration of `M`: control state and tape (with head). -/
-structure Config (M : Machine) where
-  state : Fin (M.states + 1)
-  tape : Tape
-
-/-- The initial configuration on `input`: start state, input tape (`Tape.ofInput`). -/
-def initial (M : Machine) (input : List Bool) : Config M :=
-  ⟨M.start, Tape.ofInput input⟩
-
 /-- One step from `c`: `.inl (b, tape)` on `halt b`, else the next configuration. -/
 def step (M : Machine) (c : Config M) : (Bool × Tape) ⊕ Config M :=
   match M.code c.state c.tape.read with
   | .halt b => .inl (b, c.tape)
   | .step a d q => .inr ⟨q, (c.tape.write a).move d⟩
-
-/-- `run M fuel c` executes at most `fuel` steps from `c`. It is `some (b, t)` if
-the machine executes `halt b` within these steps (halting counts as a step),
-`t` being the final tape, and `none` if it has not halted after `fuel` steps. -/
-def run (M : Machine) : Nat → Config M → Option (Bool × Tape)
-  | 0, _ => none
-  | fuel + 1, c =>
-    match M.code c.state c.tape.read with
-    | .halt b => some (b, c.tape)
-    | .step a d q => run M fuel ⟨q, (c.tape.write a).move d⟩
-
-/-- `run` from the initial configuration on `input`. -/
-def runInput (M : Machine) (fuel : Nat) (input : List Bool) :
-    Option (Bool × Tape) := run M fuel (initial M input)
 
 /-- The fuel interpreter executes precisely one local instruction at a time. -/
 theorem run_succ (M : Machine) (fuel : Nat) (c : Config M) :
@@ -3925,74 +3842,9 @@ polynomial-time composition and Cook–Levin for these same concrete definitions
 
 namespace Complexity
 
-/-- Binary words. -/
-abbrev Word := List Bool
-
-/-- A language (decision problem): a set of binary words. -/
-abbrev Language := Word → Prop
-
-/-- The bound `c * (n + 1) ^ k`. Every polynomial in `n` with natural coefficients
-is at most such a bound, so these bounds express polynomial time and length.
-`Nat.pow` is written out so that this term is the same when Mathlib is imported. -/
-def powerBound (coefficient exponent inputSize : Nat) : Nat :=
-  coefficient * Nat.pow (inputSize + 1) exponent
-
 /-- `powerBound` in the usual notation. -/
 theorem powerBound_eq (coefficient exponent inputSize : Nat) :
     powerBound coefficient exponent inputSize = coefficient * (inputSize + 1) ^ exponent := rfl
-
-/-- The pair `(x, y)` as one word, `|x|` ones, a zero, `x`, `y`: how NP verifiers get input. -/
-def pairWords (x y : Word) : Word :=
-  List.replicate x.length true ++ false :: (x ++ y)
-
-/-- `M` accepts `input`: its run on `input` halts with decision `true`. -/
-def Accepts (M : Machine) (input : Word) : Prop :=
-  ∃ time tape, runInput M time input = some (true, tape)
-
-/-- `M` halts, accepting or rejecting, within `c * (n + 1) ^ k` steps on every input. -/
-def PolynomialTimeMachine (M : Machine) : Prop :=
-  ∃ coefficient exponent, ∀ input : Word,
-    ∃ time decision tape,
-      time ≤ powerBound coefficient exponent input.length ∧
-      runInput M time input = some (decision, tape)
-
-/-- `f` is computable in polynomial time: one machine, on every input `x` of
-length `n`, halts with decision `true` within `c * (n + 1) ^ k` steps, with
-`f x` as the output (`Tape.output`) of its final tape. -/
-def PolyTime (f : Word → Word) : Prop :=
-  ∃ M : Machine, ∃ coefficient exponent, ∀ input : Word,
-    ∃ time tape,
-      time ≤ powerBound coefficient exponent input.length ∧
-      runInput M time input = some (true, tape) ∧
-      tape.output = f input
-
-/-- Deterministic polynomial-time decision of a binary-word language. -/
-def InP (L : Language) : Prop :=
-  ∃ M : Machine, PolynomialTimeMachine M ∧
-    ∀ input, L input ↔ Accepts M input
-
-/-- NP, in its certificate (verifier) form: some polynomial-time machine `M` and
-bound `p n = c * (n + 1) ^ k` satisfy, for every word `x`: `x ∈ L` iff `M`
-accepts `pairWords x w` for some certificate `w` with `|w| ≤ p |x|`. -/
-def InNP (L : Language) : Prop :=
-  ∃ M : Machine, ∃ coefficient exponent,
-    PolynomialTimeMachine M ∧
-    ∀ input, L input ↔
-      ∃ witness : Word,
-        witness.length ≤ powerBound coefficient exponent input.length ∧
-        Accepts M (pairWords input witness)
-
-/-- Karp reducibility: a polynomial-time `f` with `x ∈ A ↔ f x ∈ B` for every word `x`. -/
-def PolyRed (A B : Language) : Prop :=
-  ∃ f : Word → Word, PolyTime f ∧ ∀ input, A input ↔ B (f input)
-
-/-- `L` is NP-hard: every language in NP reduces to `L`. -/
-def NPHard (L : Language) : Prop :=
-  ∀ A : Language, InNP A → PolyRed A L
-
-/-- `L` is NP-complete: `L` is in NP and is NP-hard. -/
-def NPComplete (L : Language) : Prop :=
-  InNP L ∧ NPHard L
 
 /-- Halting immediately preserves the input as the output. -/
 def identityMachine : Machine where
@@ -4703,44 +4555,6 @@ semantic and serialization facts only; it asserts no machine running-time bound.
 
 namespace Complexity.SAT
 
-/-- Binary words (the same type as `Complexity.Word`). -/
-abbrev Word := List Bool
-
-/-- A truth assignment to the variables `x 0, x 1, x 2, …`. -/
-abbrev Assignment := Nat → Bool
-
-/-- The literal `x var` if `positive`, and its negation `¬ x var` otherwise. -/
-structure Literal where
-  var : Nat
-  positive : Bool
-deriving DecidableEq, Repr
-
-/-- A clause: the disjunction of its literals. -/
-abbrev Clause := List Literal
-
-/-- A CNF formula: the conjunction of its clauses. -/
-abbrev CNF := List Clause
-
-/-- The truth value of a literal under `a`. -/
-def evalLiteral (a : Assignment) (l : Literal) : Bool :=
-  if l.positive then a l.var else !(a l.var)
-
-/-- The truth value of a clause (the empty clause is false). -/
-def evalClause (a : Assignment) (c : Clause) : Bool :=
-  c.any (evalLiteral a)
-
-/-- The truth value of a formula (the empty formula is true). -/
-def evalCNF (a : Assignment) (f : CNF) : Bool :=
-  f.all (evalClause a)
-
-/-- Some assignment makes `f` true. -/
-def Satisfiable (f : CNF) : Prop :=
-  ∃ a, evalCNF a f = true
-
-/-- Every clause of `f` has at most three literals. -/
-def IsThreeCNF (f : CNF) : Prop :=
-  ∀ c ∈ f, c.length ≤ 3
-
 /-- One more than the greatest occurring variable; zero for the empty clause. -/
 def clauseBound : Clause → Nat
   | [] => 0
@@ -4810,41 +4624,11 @@ theorem not_satisfiable_empty_clause (f : CNF) : ¬ Satisfiable ([] :: f) := by
   intro ⟨a, h⟩
   simp at h
 
-/-- A parser reads a value from the front of a word and returns it together with
-the rest of the word, or fails. -/
-abbrev Parser (α : Type) := Word → Option (α × Word)
-
-/-- The unary code of `n`: `n` ones followed by a zero. -/
-def writeNat : Nat → Word
-  | 0 => [false]
-  | n + 1 => true :: writeNat n
-
-/-- Parse a unary code, as written by `writeNat`. -/
-def readNat : Parser Nat
-  | [] => none
-  | false :: rest => some (0, rest)
-  | true :: rest => do
-      let (n, tail) ← readNat rest
-      pure (n + 1, tail)
-
 @[simp] theorem readNat_writeNat (n : Nat) (rest : Word) :
     readNat (writeNat n ++ rest) = some (n, rest) := by
   induction n with
   | zero => rfl
   | succ n ih => simp [writeNat, readNat, ih]
-
-/-- Concatenate the codes of the elements of a list. -/
-def writeValues {α : Type} (enc : α → Word) : List α → Word
-  | [] => []
-  | x :: xs => enc x ++ writeValues enc xs
-
-/-- Parse exactly `n` values one after the other. -/
-def readMany {α : Type} (parse : Parser α) : Nat → Parser (List α)
-  | 0, rest => some ([], rest)
-  | n + 1, input => do
-      let (x, rest) ← parse input
-      let (xs, tail) ← readMany parse n rest
-      pure (x :: xs, tail)
 
 theorem readMany_writeValues {α : Type} (parse : Parser α) (enc : α → Word)
     (h : ∀ x rest, parse (enc x ++ rest) = some (x, rest))
@@ -4855,63 +4639,24 @@ theorem readMany_writeValues {α : Type} (parse : Parser α) (enc : α → Word)
   | cons x xs ih =>
       simp [writeValues, readMany, List.append_assoc, h, ih]
 
-/-- The code of a list: its length in unary, then the codes of its elements. -/
-def writeList {α : Type} (enc : α → Word) (xs : List α) : Word :=
-  writeNat xs.length ++ writeValues enc xs
-
-/-- Parse a list, as written by `writeList`. -/
-def readList {α : Type} (parse : Parser α) : Parser (List α) := fun input => do
-  let (n, rest) ← readNat input
-  readMany parse n rest
-
 theorem readList_writeList {α : Type} (parse : Parser α) (enc : α → Word)
     (h : ∀ x rest, parse (enc x ++ rest) = some (x, rest))
     (xs : List α) (rest : Word) :
     readList parse (writeList enc xs ++ rest) = some (xs, rest) := by
   simp [readList, writeList, List.append_assoc, readMany_writeValues parse enc h]
 
-/-- The code of a literal: its sign bit (`true` if positive), then its index in unary. -/
-def encodeLiteral (l : Literal) : Word :=
-  l.positive :: writeNat l.var
-
-/-- Parse a literal, as written by `encodeLiteral`. -/
-def readLiteral : Parser Literal
-  | [] => none
-  | sign :: rest => do
-      let (v, tail) ← readNat rest
-      pure (⟨v, sign⟩, tail)
-
 @[simp] theorem readLiteral_encodeLiteral (l : Literal) (rest : Word) :
     readLiteral (encodeLiteral l ++ rest) = some (l, rest) := by
   cases l
   simp [encodeLiteral, readLiteral]
 
-/-- The code of a clause: the list of its literals. -/
-def encodeClause : Clause → Word := writeList encodeLiteral
-
-/-- Parse a clause, as written by `encodeClause`. -/
-def readClause : Parser Clause := readList readLiteral
-
 @[simp] theorem readClause_encodeClause (c : Clause) (rest : Word) :
     readClause (encodeClause c ++ rest) = some (c, rest) :=
   readList_writeList readLiteral encodeLiteral readLiteral_encodeLiteral c rest
 
-/-- The code of a CNF formula: the list of its clauses. -/
-def encode : CNF → Word := writeList encodeClause
-
-/-- Parse a formula, as written by `encode`. -/
-def readCNF : Parser CNF := readList readClause
-
 @[simp] theorem readCNF_encode (f : CNF) (rest : Word) :
     readCNF (encode f ++ rest) = some (f, rest) :=
   readList_writeList readClause encodeClause readClause_encodeClause f rest
-
-/-- Decode a whole word as a formula: `none` unless the word is exactly the code
-`encode f` of a formula `f`, in which case the result is `some f`. -/
-def decode (input : Word) : Option CNF :=
-  match readCNF input with
-  | some (f, []) => some f
-  | _ => none
 
 @[simp] theorem decode_encode (f : CNF) : decode (encode f) = some f := by
   have h := readCNF_encode f []
@@ -4930,14 +4675,6 @@ theorem encode_prefix_free {f g : CNF} {rest : Word}
   rw [h, hg] at hf
   have hp : (g, ([] : Word)) = (f, rest) := Option.some.inj hf
   exact ⟨(congrArg Prod.fst hp).symm, (congrArg Prod.snd hp).symm⟩
-
-/-- SAT: the words `encode f` with `f` satisfiable (no other word is in SAT). -/
-def SAT (input : Word) : Prop :=
-  ∃ f, encode f = input ∧ Satisfiable f
-
-/-- 3-SAT: the words `encode f` with `f` satisfiable and `IsThreeCNF f`. -/
-def ThreeSAT (input : Word) : Prop :=
-  ∃ f, encode f = input ∧ IsThreeCNF f ∧ Satisfiable f
 
 @[simp] theorem SAT_encode_iff (f : CNF) : SAT (encode f) ↔ Satisfiable f := by
   constructor
@@ -6065,11 +5802,6 @@ theorem exec_unpack_pair (x y : List Bool) :
     omega
   rw [hcost] at hh
   exact hh
-
-def decodePair (word : List Bool) : Option (List Bool × List Bool) :=
-  match SAT.readNat word with
-  | none => none
-  | some (n, rest) => if n ≤ rest.length then some (rest.take n, rest.drop n) else none
 
 theorem decodePair_eq_some_iff (word x y : List Bool) :
     decodePair word = some (x, y) ↔ word = pairWords x y := by

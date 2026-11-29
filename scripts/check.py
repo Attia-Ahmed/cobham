@@ -5,7 +5,7 @@
 """Local checker for a Challenge/Solution pair.
 
     python3 scripts/check.py <dir with comparator.json> [--solution MODULE] [--no-comparator]
-        [--standalone] [--keep] [--replay-with-sorry]
+        [--standalone] [--keep] [--replay-with-sorry] [--defs MODULE]
 
 Reads `<Name>/comparator.json` and, without `lake build`:
 
@@ -23,7 +23,10 @@ Reads `<Name>/comparator.json` and, without `lake build`:
    macOS; it is sound for our own solutions, not for untrusted code.
 
 Before step 1 it checks that every `.lean` file of the package has at most 10,000 lines and
-begins (after comments) with the `module` keyword, as Palomar intake requires.
+begins (after comments) with the `module` keyword, that the challenge imports only Lean core and
+Mathlib, as Palomar intake requires, and that the challenge begins (after its
+`@[expose] public section` line) with the body of the definitions module (`--defs`, default
+`<package>.Defs`) verbatim, so that challenge and solution declare the same definitions.
 
 Exit status 0 iff every step passes. Only files of this directory and a temporary build
 directory are written.
@@ -122,8 +125,29 @@ def imports_of(src: Path):
 
 
 def header_lines(src: Path):
-    return [l for l in src.read_text().splitlines()
-            if re.match(r"^(open|set_option|universe)\b", l)]
+    """`open`/`set_option`/`universe` commands of the file at top level (outside every
+    `namespace`/`section`), not the `... in` forms."""
+    out, depth = [], 0
+    text = re.sub(r"/-.*?-/", "", src.read_text(), flags=re.S)
+    for l in text.splitlines():
+        if re.match(r"^(noncomputable\s+)?(namespace|section)\b", l) and "public section" not in l:
+            depth += 1
+        elif re.match(r"^end\b", l):
+            depth -= 1
+        elif depth == 0 and re.match(r"^(open|set_option|universe)\b", l) \
+                and not re.search(r"\bin\s*$", l):
+            out.append(l)
+    return out
+
+
+ALLOWED_IMPORT_ROOTS = ("Mathlib", "Init", "Std", "Lean")
+
+
+def body_after_section(src: Path) -> str:
+    """The text after the first `@[expose] public section` line."""
+    text = src.read_text()
+    i = text.index("@[expose] public section")
+    return text[i + len("@[expose] public section"):].lstrip("\n")
 
 
 def statement_of(src: Path, name: str) -> str:
@@ -141,6 +165,8 @@ def main():
     ap.add_argument("challenge_dir")
     ap.add_argument("--solution", help="solution module (default: from comparator.json)")
     ap.add_argument("--no-comparator", action="store_true")
+    ap.add_argument("--defs", help="module whose body the challenge must begin with, verbatim "
+                    "(default: <package>.Defs, if that file exists)")
     ap.add_argument("--keep", action="store_true", help="keep the build directory")
     ap.add_argument("--replay-with-sorry", action="store_true",
                     help="diagnostic only, never counts toward PASS: run the comparator a second "
@@ -176,6 +202,13 @@ def main():
     report("every .lean file begins with the `module` header", not nomod, ", ".join(nomod))
     ch_src, so_src = module_file(ch_mod), module_file(so_mod)
     print(f"challenge {ch_mod}  solution {so_mod}  theorems {names}", flush=True)
+    bad = [m for m in imports_of(ch_src) if m.split(".")[0] not in ALLOWED_IMPORT_ROOTS]
+    report("challenge imports only Lean core and Mathlib", not bad, ", ".join(bad))
+    defs_mod = a.defs or ch_mod.rsplit(".", 1)[0] + ".Defs"
+    if module_file(defs_mod).exists():
+        defs_body = body_after_section(module_file(defs_mod))
+        report(f"challenge begins with the body of {defs_mod}, verbatim",
+               body_after_section(ch_src).startswith(defs_body))
     if ch_mod in imports_of(so_src):
         report("solution independent of challenge", False, f"{so_mod} imports {ch_mod}")
     passed, out = compile_module(ch_mod, ch_src, build, env)

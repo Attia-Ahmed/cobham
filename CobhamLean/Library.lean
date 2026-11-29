@@ -23,35 +23,35 @@ Provenance (source file -> part and line range):
 
 | source file | part | lines |
 |---|---|---|
-| `CobhamLean/Vendor/Complexity/Machine.lean` | `CobhamLean/Library/Part01.lean` | 19–277 |
-| `CobhamLean/Vendor/Complexity/StackMachine.lean` | `CobhamLean/Library/Part01.lean` | 278–454 |
-| `CobhamLean/Vendor/Complexity/StackProgram.lean` | `CobhamLean/Library/Part01.lean` | 455–895 |
-| `CobhamLean/Vendor/Complexity/StackCompiler.lean` | `CobhamLean/Library/Part01.lean` | 896–1428 |
-| `CobhamLean/Vendor/Complexity/TapeEquiv.lean` | `CobhamLean/Library/Part01.lean` | 1429–1648 |
-| `CobhamLean/Vendor/Complexity/StackPop.lean` | `CobhamLean/Library/Part01.lean` | 1649–1863 |
-| `CobhamLean/Vendor/Complexity/StackEncoding.lean` | `CobhamLean/Library/Part01.lean` | 1864–2080 |
-| `CobhamLean/Vendor/Complexity/StackSimulation.lean` | `CobhamLean/Library/Part01.lean` | 2081–2957 |
-| `CobhamLean/Vendor/Complexity/StackWords.lean` | `CobhamLean/Library/Part01.lean` | 2958–3321 |
-| `CobhamLean/Vendor/Complexity/TapeToStacks.lean` | `CobhamLean/Library/Part01.lean` | 3322–3899 |
-| `CobhamLean/Vendor/Complexity/Classes.lean` | `CobhamLean/Library/Part01.lean` | 3900–4049 |
-| `CobhamLean/Vendor/Complexity/Clock.lean` | `CobhamLean/Library/Part01.lean` | 4050–4184 |
-| `CobhamLean/Vendor/Complexity/PolynomialBound.lean` | `CobhamLean/Library/Part01.lean` | 4185–4268 |
-| `CobhamLean/Vendor/Complexity/StackInit.lean` | `CobhamLean/Library/Part01.lean` | 4269–4459 |
-| `CobhamLean/Vendor/Complexity/StackCompile.lean` | `CobhamLean/Library/Part01.lean` | 4460–4595 |
-| `CobhamLean/Vendor/Complexity/Composition.lean` | `CobhamLean/Library/Part01.lean` | 4596–4678 |
-| `CobhamLean/Vendor/Complexity/SAT.lean` | `CobhamLean/Library/Part01.lean` | 4679–5090 |
-| `CobhamLean/Vendor/Complexity/ThreeSAT.lean` | `CobhamLean/Library/Part01.lean` | 5091–5427 |
-| `CobhamLean/Vendor/Complexity/SATBounds.lean` | `CobhamLean/Library/Part01.lean` | 5428–5609 |
-| `CobhamLean/Vendor/Complexity/StackParse.lean` | `CobhamLean/Library/Part01.lean` | 5610–5861 |
-| `CobhamLean/Vendor/Complexity/StackPair.lean` | `CobhamLean/Library/Part01.lean` | 5862–6162 |
-| `CobhamLean/Vendor/Complexity/StackTableauEmitter.lean` | `CobhamLean/Library/Part01.lean` | 6163–6277 |
-| `CobhamLean/Vendor/Complexity/Constraints.lean` | `CobhamLean/Library/Part01.lean` | 6278–6492 |
-| `CobhamLean/Vendor/Complexity/CSPSAT.lean` | `CobhamLean/Library/Part01.lean` | 6493–6879 |
-| `CobhamLean/Vendor/Complexity/LocalConstraint.lean` | `CobhamLean/Library/Part01.lean` | 6880–7022 |
-| `CobhamLean/Vendor/Complexity/Tableau.lean` | `CobhamLean/Library/Part01.lean` | 7023–7270 |
-| `CobhamLean/Vendor/Complexity/RawConstraint.lean` | `CobhamLean/Library/Part01.lean` | 7271–7355 |
-| `CobhamLean/Vendor/Complexity/ConstraintEmitter.lean` | `CobhamLean/Library/Part01.lean` | 7356–7456 |
-| `CobhamLean/Vendor/Complexity/EmitterTools.lean` | `CobhamLean/Library/Part01.lean` | 7457–7594 |
+| `CobhamLean/Vendor/Complexity/Machine.lean` | `CobhamLean/Library/Part01.lean` | 20–194 |
+| `CobhamLean/Vendor/Complexity/StackMachine.lean` | `CobhamLean/Library/Part01.lean` | 195–371 |
+| `CobhamLean/Vendor/Complexity/StackProgram.lean` | `CobhamLean/Library/Part01.lean` | 372–812 |
+| `CobhamLean/Vendor/Complexity/StackCompiler.lean` | `CobhamLean/Library/Part01.lean` | 813–1345 |
+| `CobhamLean/Vendor/Complexity/TapeEquiv.lean` | `CobhamLean/Library/Part01.lean` | 1346–1565 |
+| `CobhamLean/Vendor/Complexity/StackPop.lean` | `CobhamLean/Library/Part01.lean` | 1566–1780 |
+| `CobhamLean/Vendor/Complexity/StackEncoding.lean` | `CobhamLean/Library/Part01.lean` | 1781–1997 |
+| `CobhamLean/Vendor/Complexity/StackSimulation.lean` | `CobhamLean/Library/Part01.lean` | 1998–2874 |
+| `CobhamLean/Vendor/Complexity/StackWords.lean` | `CobhamLean/Library/Part01.lean` | 2875–3238 |
+| `CobhamLean/Vendor/Complexity/TapeToStacks.lean` | `CobhamLean/Library/Part01.lean` | 3239–3816 |
+| `CobhamLean/Vendor/Complexity/Classes.lean` | `CobhamLean/Library/Part01.lean` | 3817–3901 |
+| `CobhamLean/Vendor/Complexity/Clock.lean` | `CobhamLean/Library/Part01.lean` | 3902–4036 |
+| `CobhamLean/Vendor/Complexity/PolynomialBound.lean` | `CobhamLean/Library/Part01.lean` | 4037–4120 |
+| `CobhamLean/Vendor/Complexity/StackInit.lean` | `CobhamLean/Library/Part01.lean` | 4121–4311 |
+| `CobhamLean/Vendor/Complexity/StackCompile.lean` | `CobhamLean/Library/Part01.lean` | 4312–4447 |
+| `CobhamLean/Vendor/Complexity/Composition.lean` | `CobhamLean/Library/Part01.lean` | 4448–4530 |
+| `CobhamLean/Vendor/Complexity/SAT.lean` | `CobhamLean/Library/Part01.lean` | 4531–4827 |
+| `CobhamLean/Vendor/Complexity/ThreeSAT.lean` | `CobhamLean/Library/Part01.lean` | 4828–5164 |
+| `CobhamLean/Vendor/Complexity/SATBounds.lean` | `CobhamLean/Library/Part01.lean` | 5165–5346 |
+| `CobhamLean/Vendor/Complexity/StackParse.lean` | `CobhamLean/Library/Part01.lean` | 5347–5598 |
+| `CobhamLean/Vendor/Complexity/StackPair.lean` | `CobhamLean/Library/Part01.lean` | 5599–5894 |
+| `CobhamLean/Vendor/Complexity/StackTableauEmitter.lean` | `CobhamLean/Library/Part01.lean` | 5895–6009 |
+| `CobhamLean/Vendor/Complexity/Constraints.lean` | `CobhamLean/Library/Part01.lean` | 6010–6224 |
+| `CobhamLean/Vendor/Complexity/CSPSAT.lean` | `CobhamLean/Library/Part01.lean` | 6225–6611 |
+| `CobhamLean/Vendor/Complexity/LocalConstraint.lean` | `CobhamLean/Library/Part01.lean` | 6612–6754 |
+| `CobhamLean/Vendor/Complexity/Tableau.lean` | `CobhamLean/Library/Part01.lean` | 6755–7002 |
+| `CobhamLean/Vendor/Complexity/RawConstraint.lean` | `CobhamLean/Library/Part01.lean` | 7003–7087 |
+| `CobhamLean/Vendor/Complexity/ConstraintEmitter.lean` | `CobhamLean/Library/Part01.lean` | 7088–7188 |
+| `CobhamLean/Vendor/Complexity/EmitterTools.lean` | `CobhamLean/Library/Part01.lean` | 7189–7326 |
 | `CobhamLean/Vendor/Complexity/OneHotEmitter.lean` | `CobhamLean/Library/Part02.lean` | 19–86 |
 | `CobhamLean/Vendor/Complexity/Execution.lean` | `CobhamLean/Library/Part02.lean` | 87–276 |
 | `CobhamLean/Vendor/Complexity/BoundedExecution.lean` | `CobhamLean/Library/Part02.lean` | 277–508 |
@@ -87,33 +87,33 @@ Provenance (source file -> part and line range):
 | `CobhamLean/Vendor/Complexity/StackThreeSAT.lean` | `CobhamLean/Library/Part02.lean` | 6354–7458 |
 | `CobhamLean/Vendor/Complexity/StackThreeSATSemantics.lean` | `CobhamLean/Library/Part02.lean` | 7459–7805 |
 | `CobhamLean/Vendor/Complexity/StackThreeSATReduction.lean` | `CobhamLean/Library/Part03.lean` | 19–59 |
-| `CobhamLean/Vendor/Complexity/SATVerifier.lean` | `CobhamLean/Library/Part03.lean` | 60–218 |
-| `CobhamLean/Vendor/Complexity/StackLiteral.lean` | `CobhamLean/Library/Part03.lean` | 219–682 |
-| `CobhamLean/Vendor/Complexity/StackCNFVerifier.lean` | `CobhamLean/Library/Part03.lean` | 683–1288 |
-| `CobhamLean/Vendor/Complexity/StackSATMachine.lean` | `CobhamLean/Library/Part03.lean` | 1289–1406 |
-| `CobhamLean/Vendor/Complexity/StackThreeCNFVerifier.lean` | `CobhamLean/Library/Part03.lean` | 1407–1817 |
-| `CobhamLean/Vendor/Complexity/StackThreeSATMachine.lean` | `CobhamLean/Library/Part03.lean` | 1818–1935 |
-| `CobhamLean/Vendor/Complexity/Membership.lean` | `CobhamLean/Library/Part03.lean` | 1936–2028 |
-| `CobhamLean/Vendor/Complexity/Reductions.lean` | `CobhamLean/Library/Part03.lean` | 2029–2088 |
-| `CobhamLean/Vendor/Complexity/NPCompleteness.lean` | `CobhamLean/Library/Part03.lean` | 2089–2170 |
-| `CobhamLean/Vendor/Complexity/Nondeterministic.lean` | `CobhamLean/Library/Part03.lean` | 2171–2229 |
-| `CobhamLean/Vendor/Complexity/NTM/Basic.lean` | `CobhamLean/Library/Part03.lean` | 2230–2547 |
-| `CobhamLean/Vendor/Complexity/NTM/Core.lean` | `CobhamLean/Library/Part03.lean` | 2548–2848 |
-| `CobhamLean/Vendor/Complexity/NTM/Verifier.lean` | `CobhamLean/Library/Part03.lean` | 2849–3050 |
-| `CobhamLean/Vendor/Complexity/NTM/Guess.lean` | `CobhamLean/Library/Part03.lean` | 3051–3189 |
-| `CobhamLean/Vendor/Complexity/NTM/Checker.lean` | `CobhamLean/Library/Part03.lean` | 3190–3431 |
-| `CobhamLean/Vendor/Complexity/NTM/ClockProgram.lean` | `CobhamLean/Library/Part03.lean` | 3432–3649 |
-| `CobhamLean/Vendor/Complexity/NTM/CompileTape.lean` | `CobhamLean/Library/Part03.lean` | 3650–3866 |
-| `CobhamLean/Vendor/Complexity/NTM/Guesser.lean` | `CobhamLean/Library/Part03.lean` | 3867–4227 |
-| `CobhamLean/Vendor/Complexity/NondeterministicEquiv.lean` | `CobhamLean/Library/Part03.lean` | 4228–4267 |
-| `CobhamLean/Machine/Bridge.lean` | `CobhamLean/Library/Part03.lean` | 4268–4576 |
-| `CobhamLean/Machine/Pairing.lean` | `CobhamLean/Library/Part03.lean` | 4577–5153 |
-| `CobhamLean/Machine/Arith.lean` | `CobhamLean/Library/Part03.lean` | 5154–5686 |
-| `CobhamLean/Machine/Loops.lean` | `CobhamLean/Library/Part03.lean` | 5687–5974 |
-| `CobhamLean/Machine/Cobham.lean` | `CobhamLean/Library/Part03.lean` | 5975–6263 |
-| `CobhamLean/Machine/CobhamConverse.lean` | `CobhamLean/Library/Part03.lean` | 6264–6812 |
-| `CobhamLean/Machine/OneWay.lean` | `CobhamLean/Library/Part03.lean` | 6813–7012 |
-| `CobhamLean/Machine/SubsetSumXor.lean` | `CobhamLean/Library/Part03.lean` | 7013–7897 |
+| `CobhamLean/Vendor/Complexity/SATVerifier.lean` | `CobhamLean/Library/Part03.lean` | 60–208 |
+| `CobhamLean/Vendor/Complexity/StackLiteral.lean` | `CobhamLean/Library/Part03.lean` | 209–672 |
+| `CobhamLean/Vendor/Complexity/StackCNFVerifier.lean` | `CobhamLean/Library/Part03.lean` | 673–1278 |
+| `CobhamLean/Vendor/Complexity/StackSATMachine.lean` | `CobhamLean/Library/Part03.lean` | 1279–1396 |
+| `CobhamLean/Vendor/Complexity/StackThreeCNFVerifier.lean` | `CobhamLean/Library/Part03.lean` | 1397–1807 |
+| `CobhamLean/Vendor/Complexity/StackThreeSATMachine.lean` | `CobhamLean/Library/Part03.lean` | 1808–1925 |
+| `CobhamLean/Vendor/Complexity/Membership.lean` | `CobhamLean/Library/Part03.lean` | 1926–2018 |
+| `CobhamLean/Vendor/Complexity/Reductions.lean` | `CobhamLean/Library/Part03.lean` | 2019–2078 |
+| `CobhamLean/Vendor/Complexity/NPCompleteness.lean` | `CobhamLean/Library/Part03.lean` | 2079–2160 |
+| `CobhamLean/Vendor/Complexity/Nondeterministic.lean` | `CobhamLean/Library/Part03.lean` | 2161–2219 |
+| `CobhamLean/Vendor/Complexity/NTM/Basic.lean` | `CobhamLean/Library/Part03.lean` | 2220–2537 |
+| `CobhamLean/Vendor/Complexity/NTM/Core.lean` | `CobhamLean/Library/Part03.lean` | 2538–2838 |
+| `CobhamLean/Vendor/Complexity/NTM/Verifier.lean` | `CobhamLean/Library/Part03.lean` | 2839–3040 |
+| `CobhamLean/Vendor/Complexity/NTM/Guess.lean` | `CobhamLean/Library/Part03.lean` | 3041–3179 |
+| `CobhamLean/Vendor/Complexity/NTM/Checker.lean` | `CobhamLean/Library/Part03.lean` | 3180–3421 |
+| `CobhamLean/Vendor/Complexity/NTM/ClockProgram.lean` | `CobhamLean/Library/Part03.lean` | 3422–3639 |
+| `CobhamLean/Vendor/Complexity/NTM/CompileTape.lean` | `CobhamLean/Library/Part03.lean` | 3640–3856 |
+| `CobhamLean/Vendor/Complexity/NTM/Guesser.lean` | `CobhamLean/Library/Part03.lean` | 3857–4217 |
+| `CobhamLean/Vendor/Complexity/NondeterministicEquiv.lean` | `CobhamLean/Library/Part03.lean` | 4218–4257 |
+| `CobhamLean/Machine/Bridge.lean` | `CobhamLean/Library/Part03.lean` | 4258–4563 |
+| `CobhamLean/Machine/Pairing.lean` | `CobhamLean/Library/Part03.lean` | 4564–5128 |
+| `CobhamLean/Machine/Arith.lean` | `CobhamLean/Library/Part03.lean` | 5129–5654 |
+| `CobhamLean/Machine/Loops.lean` | `CobhamLean/Library/Part03.lean` | 5655–5942 |
+| `CobhamLean/Machine/Cobham.lean` | `CobhamLean/Library/Part03.lean` | 5943–6203 |
+| `CobhamLean/Machine/CobhamConverse.lean` | `CobhamLean/Library/Part03.lean` | 6204–6752 |
+| `CobhamLean/Machine/OneWay.lean` | `CobhamLean/Library/Part03.lean` | 6753–6952 |
+| `CobhamLean/Machine/SubsetSumXor.lean` | `CobhamLean/Library/Part03.lean` | 6953–7837 |
 | `CobhamLean/Machine/BinAdd.lean` | `CobhamLean/Library/Part04.lean` | 19–349 |
 | `CobhamLean/Machine/XorF.lean` | `CobhamLean/Library/Part04.lean` | 350–813 |
 | `CobhamLean/Machine/PreLang.lean` | `CobhamLean/Library/Part04.lean` | 814–1205 |
@@ -125,22 +125,22 @@ Provenance (source file -> part and line range):
 | `CobhamLean/Machine/SSRedOut.lean` | `CobhamLean/Library/Part04.lean` | 2435–2643 |
 | `CobhamLean/Machine/SubsetSumXorFinal.lean` | `CobhamLean/Library/Part04.lean` | 2644–2713 |
 | `CobhamLean/Machine/CobhamPNP.lean` | `CobhamLean/Library/Part04.lean` | 2714–2792 |
-| `CobhamLean/Machine/CobhamLevin.lean` | `CobhamLean/Library/Part04.lean` | 2793–3032 |
-| `CobhamLean/Machine/CobhamTerm.lean` | `CobhamLean/Library/Part04.lean` | 3033–3365 |
-| `CobhamLean/Machine/CobhamTermClock.lean` | `CobhamLean/Library/Part04.lean` | 3366–3586 |
-| `CobhamLean/Machine/CobhamTermStep.lean` | `CobhamLean/Library/Part04.lean` | 3587–4007 |
-| `CobhamLean/Machine/SafeRec.lean` | `CobhamLean/Library/Part04.lean` | 4008–4489 |
-| `CobhamLean/Machine/Universal/Code.lean` | `CobhamLean/Library/Part04.lean` | 4490–4932 |
-| `CobhamLean/Machine/Universal/Stack.lean` | `CobhamLean/Library/Part04.lean` | 4933–5415 |
-| `CobhamLean/Machine/Universal/Sim.lean` | `CobhamLean/Library/Part04.lean` | 5416–5711 |
-| `CobhamLean/Machine/Universal/Bounds.lean` | `CobhamLean/Library/Part04.lean` | 5712–5934 |
-| `CobhamLean/Machine/Universal.lean` | `CobhamLean/Library/Part04.lean` | 5935–6152 |
-| `CobhamLean/Machine/CobhamFailure.lean` | `CobhamLean/Library/Part04.lean` | 6153–6382 |
-| `CobhamLean/Machine/NormalForm.lean` | `CobhamLean/Library/Part04.lean` | 6383–6485 |
-| `CobhamLean/Machine/CobhamLevinT1.lean` | `CobhamLean/Library/Part04.lean` | 6486–6767 |
-| `CobhamLean/Machine/SatBit.lean` | `CobhamLean/Library/Part04.lean` | 6768–6786 |
-| `CobhamLean/Machine/FailureChain.lean` | `CobhamLean/Library/Part04.lean` | 6787–7262 |
-| `CobhamLean/Vendor/Complexity/Restricted/Commands.lean` | `CobhamLean/Library/Part04.lean` | 7263–7765 |
+| `CobhamLean/Machine/CobhamLevin.lean` | `CobhamLean/Library/Part04.lean` | 2793–3024 |
+| `CobhamLean/Machine/CobhamTerm.lean` | `CobhamLean/Library/Part04.lean` | 3025–3289 |
+| `CobhamLean/Machine/CobhamTermClock.lean` | `CobhamLean/Library/Part04.lean` | 3290–3510 |
+| `CobhamLean/Machine/CobhamTermStep.lean` | `CobhamLean/Library/Part04.lean` | 3511–3890 |
+| `CobhamLean/Machine/SafeRec.lean` | `CobhamLean/Library/Part04.lean` | 3891–4329 |
+| `CobhamLean/Machine/Universal/Code.lean` | `CobhamLean/Library/Part04.lean` | 4330–4772 |
+| `CobhamLean/Machine/Universal/Stack.lean` | `CobhamLean/Library/Part04.lean` | 4773–5255 |
+| `CobhamLean/Machine/Universal/Sim.lean` | `CobhamLean/Library/Part04.lean` | 5256–5551 |
+| `CobhamLean/Machine/Universal/Bounds.lean` | `CobhamLean/Library/Part04.lean` | 5552–5774 |
+| `CobhamLean/Machine/Universal.lean` | `CobhamLean/Library/Part04.lean` | 5775–5982 |
+| `CobhamLean/Machine/CobhamFailure.lean` | `CobhamLean/Library/Part04.lean` | 5983–6195 |
+| `CobhamLean/Machine/NormalForm.lean` | `CobhamLean/Library/Part04.lean` | 6196–6289 |
+| `CobhamLean/Machine/CobhamLevinT1.lean` | `CobhamLean/Library/Part04.lean` | 6290–6559 |
+| `CobhamLean/Machine/SatBit.lean` | `CobhamLean/Library/Part04.lean` | 6560–6578 |
+| `CobhamLean/Machine/FailureChain.lean` | `CobhamLean/Library/Part04.lean` | 6579–7050 |
+| `CobhamLean/Vendor/Complexity/Restricted/Commands.lean` | `CobhamLean/Library/Part04.lean` | 7051–7553 |
 | `CobhamLean/Vendor/Complexity/SATVariants.lean` | `CobhamLean/Library/Part05.lean` | 19–101 |
 | `CobhamLean/Vendor/Complexity/Restricted/ExactCheck.lean` | `CobhamLean/Library/Part05.lean` | 102–669 |
 | `CobhamLean/Vendor/Complexity/Restricted/Embed.lean` | `CobhamLean/Library/Part05.lean` | 670–808 |
@@ -159,33 +159,33 @@ Provenance (source file -> part and line range):
 | `CobhamLean/Vendor/Complexity/Restricted/LeReduction.lean` | `CobhamLean/Library/Part05.lean` | 4728–4794 |
 | `CobhamLean/Vendor/Complexity/RestrictedSATComplete.lean` | `CobhamLean/Library/Part05.lean` | 4795–4852 |
 | `CobhamLean/Machine/FailureChainRestricted.lean` | `CobhamLean/Library/Part05.lean` | 4853–4931 |
-| `CobhamLean/Machine/SizeCurve.lean` | `CobhamLean/Library/Part05.lean` | 4932–5154 |
-| `CobhamLean/Machine/Atom/Gadget.lean` | `CobhamLean/Library/Part05.lean` | 5155–5468 |
-| `CobhamLean/Machine/Atom/Membership.lean` | `CobhamLean/Library/Part05.lean` | 5469–5889 |
-| `CobhamLean/Machine/Atom/Hardness.lean` | `CobhamLean/Library/Part05.lean` | 5890–6023 |
-| `CobhamLean/Machine/AtomOneInThree.lean` | `CobhamLean/Library/Part05.lean` | 6024–6124 |
-| `CobhamLean/Machine/FailureNoGo.lean` | `CobhamLean/Library/Part05.lean` | 6125–6593 |
-| `CobhamLean/Vendor/NaturalProofs/Defs.lean` | `CobhamLean/Library/Part05.lean` | 6594–6726 |
-| `CobhamLean/Vendor/NaturalProofs/Circuits.lean` | `CobhamLean/Library/Part05.lean` | 6727–7046 |
-| `CobhamLean/Machine/Circuit/Form.lean` | `CobhamLean/Library/Part05.lean` | 7047–7224 |
-| `CobhamLean/Machine/Circuit/Tableau.lean` | `CobhamLean/Library/Part05.lean` | 7225–7569 |
+| `CobhamLean/Machine/SizeCurve.lean` | `CobhamLean/Library/Part05.lean` | 4932–5142 |
+| `CobhamLean/Machine/Atom/Gadget.lean` | `CobhamLean/Library/Part05.lean` | 5143–5439 |
+| `CobhamLean/Machine/Atom/Membership.lean` | `CobhamLean/Library/Part05.lean` | 5440–5860 |
+| `CobhamLean/Machine/Atom/Hardness.lean` | `CobhamLean/Library/Part05.lean` | 5861–5994 |
+| `CobhamLean/Machine/AtomOneInThree.lean` | `CobhamLean/Library/Part05.lean` | 5995–6095 |
+| `CobhamLean/Machine/FailureNoGo.lean` | `CobhamLean/Library/Part05.lean` | 6096–6564 |
+| `CobhamLean/Vendor/NaturalProofs/Defs.lean` | `CobhamLean/Library/Part05.lean` | 6565–6697 |
+| `CobhamLean/Vendor/NaturalProofs/Circuits.lean` | `CobhamLean/Library/Part05.lean` | 6698–7017 |
+| `CobhamLean/Machine/Circuit/Form.lean` | `CobhamLean/Library/Part05.lean` | 7018–7195 |
+| `CobhamLean/Machine/Circuit/Tableau.lean` | `CobhamLean/Library/Part05.lean` | 7196–7540 |
 | `CobhamLean/Machine/Circuit/PPoly.lean` | `CobhamLean/Library/Part06.lean` | 19–190 |
 | `CobhamLean/Vendor/NaturalProofs/Prob.lean` | `CobhamLean/Library/Part06.lean` | 191–393 |
 | `CobhamLean/Vendor/NaturalProofs/GGM.lean` | `CobhamLean/Library/Part06.lean` | 394–753 |
 | `CobhamLean/Vendor/NaturalProofs/Main.lean` | `CobhamLean/Library/Part06.lean` | 754–994 |
 | `CobhamLean/Machine/Circuit/Barrier.lean` | `CobhamLean/Library/Part06.lean` | 995–1100 |
 | `CobhamLean/Machine/AssumePEqNP.lean` | `CobhamLean/Library/Part06.lean` | 1101–1240 |
-| `CobhamLean/Machine/Schaefer/Template.lean` | `CobhamLean/Library/Part06.lean` | 1241–1559 |
-| `CobhamLean/Machine/Schaefer/CSP.lean` | `CobhamLean/Library/Part06.lean` | 1560–1717 |
-| `CobhamLean/Machine/Schaefer.lean` | `CobhamLean/Library/Part06.lean` | 1718–1873 |
-| `CobhamLean/Machine/BoolLP/Relaxation.lean` | `CobhamLean/Library/Part06.lean` | 1874–2076 |
-| `CobhamLean/Machine/BoolLP/Atom.lean` | `CobhamLean/Library/Part06.lean` | 2077–2254 |
-| `CobhamLean/Machine/BoolLP.lean` | `CobhamLean/Library/Part06.lean` | 2255–2368 |
-| `CobhamLean/Machine/BoolLP/Controls.lean` | `CobhamLean/Library/Part06.lean` | 2369–2662 |
-| `CobhamLean/Machine/BoolLP/Extraction.lean` | `CobhamLean/Library/Part06.lean` | 2663–3384 |
-| `CobhamLean/Machine/Minion/Basic.lean` | `CobhamLean/Library/Part06.lean` | 3385–3591 |
-| `CobhamLean/Machine/Minion/AtomProj.lean` | `CobhamLean/Library/Part06.lean` | 3592–3724 |
-| `CobhamLean/CobhamLeanRoot.lean` | `CobhamLean/Library/Part06.lean` | 3725–3728 |
+| `CobhamLean/Machine/Schaefer/Template.lean` | `CobhamLean/Library/Part06.lean` | 1241–1524 |
+| `CobhamLean/Machine/Schaefer/CSP.lean` | `CobhamLean/Library/Part06.lean` | 1525–1682 |
+| `CobhamLean/Machine/Schaefer.lean` | `CobhamLean/Library/Part06.lean` | 1683–1838 |
+| `CobhamLean/Machine/BoolLP/Relaxation.lean` | `CobhamLean/Library/Part06.lean` | 1839–2041 |
+| `CobhamLean/Machine/BoolLP/Atom.lean` | `CobhamLean/Library/Part06.lean` | 2042–2219 |
+| `CobhamLean/Machine/BoolLP.lean` | `CobhamLean/Library/Part06.lean` | 2220–2333 |
+| `CobhamLean/Machine/BoolLP/Controls.lean` | `CobhamLean/Library/Part06.lean` | 2334–2627 |
+| `CobhamLean/Machine/BoolLP/Extraction.lean` | `CobhamLean/Library/Part06.lean` | 2628–3335 |
+| `CobhamLean/Machine/Minion/Basic.lean` | `CobhamLean/Library/Part06.lean` | 3336–3542 |
+| `CobhamLean/Machine/Minion/AtomProj.lean` | `CobhamLean/Library/Part06.lean` | 3543–3675 |
+| `CobhamLean/CobhamLeanRoot.lean` | `CobhamLean/Library/Part06.lean` | 3676–3679 |
 -/
 
 /-!
@@ -228,6 +228,17 @@ split parts drop these resets (the only code change of the split); within one pa
 definition may reuse an earlier file's matcher, which changes auxiliary names only.
 Keyword escapes: `import Mathlib` makes `stacks`, `variables` a keyword; standalone
 occurrences in code are written `«...»` (the same identifier). Files affected: `CobhamLean.Vendor.Complexity.StackMachine` (20), `CobhamLean.Vendor.Complexity.StackProgram` (7), `CobhamLean.Vendor.Complexity.StackEncoding` (75), `CobhamLean.Vendor.Complexity.StackSimulation` (29), `CobhamLean.Vendor.Complexity.StackInit` (107), `CobhamLean.Vendor.Complexity.Constraints` (45), `CobhamLean.Vendor.Complexity.CSPSAT` (27), `CobhamLean.Vendor.Complexity.EmitterTools` (15), `CobhamLean.Vendor.Complexity.NTM.CompileTape` (2), `CobhamLean.Vendor.Complexity.NTM.Guesser` (2).
+
+The definitions that the main statements use (the definition closure of the statements of
+`CobhamLean/Challenge.lean`: 108 declarations) and the lemma `PNP.Machine.Schaefer.bitsVal_lt`
+used inside one of them are not in the parts: they were moved into the module
+`CobhamLean.Defs`, which imports only Mathlib and which `Part01` imports, unchanged except for a
+docstring added to `Complexity.StackPair.decodePair`, `set_option linter.dupNamespace false in`
+before `Complexity.SAT.SAT`, and the proof of `bitsVal_lt` written with `induction` instead of
+structural recursion, and the bound proof `by omega` in `decArg` written as the term
+`Nat.lt_of_succ_lt_succ h` (both tactic-free forms avoid auxiliary constants whose names
+contain the module name, which Comparator would see as different constants). The line ranges in the provenance table are those of the parts
+after this move.
 
 Palomar intake limits files to 10,000 lines, so the single generated file is split, at
 source-file boundaries, into the parts `CobhamLean.Library.Part01`, …; each part
