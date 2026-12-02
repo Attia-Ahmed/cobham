@@ -1,0 +1,45 @@
+cobham-lean
+Copyright 2026 Attia Ahmed
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes Lean source files from the following works. Each copied file is marked
+in the library by a provenance header that names its source file and states the changes made.
+The line ranges of every copied file are in the provenance table of CobhamLean/Library.lean.
+
+
+1. NPCompleteness-Lean4
+   https://github.com/RBarish-UTokyo/NPCompleteness-Lean4
+   commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925 (Palomar entry PALOMAR-2026-10-02-000013)
+
+   Copyright the authors of RBarish-UTokyo/NPCompleteness-Lean4.
+   Licensed under the Apache License, Version 2.0; a copy of the licence is in
+   licenses/LICENSE-NPCompleteness-Lean4. The repository has no NOTICE file at this commit.
+
+   Used: 101 files of its Complexity library (machine model, polynomial time, P, NP,
+   reductions, NP-completeness, the SAT codes, the Cook-Levin construction, restricted SAT
+   variants, NP as nondeterministic polynomial time), as the sections
+   CobhamLean/Vendor/Complexity/... of CobhamLean/Core/Part01.lean to Part04.lean, and the
+   definitions among them that the main statements use, in CobhamLean/Defs.lean and
+   CobhamLean/Challenge.lean.
+
+   Modified: import paths renamed; module and import lines dropped and each file's body
+   wrapped in a section; Mathlib-compatibility edits of proofs and keyword escapes (listed per
+   file in the bundle notes of CobhamLean/Library.lean); in CobhamLean/Defs.lean one docstring
+   and one linter option added.
+
+
+2. NaturalProof-Lean
+   https://github.com/zzyzek/NaturalProof-Lean
+   commit 8c1df29730a2f34d3513b693a5bac5d33abe1520
+
+   Dedicated to the public domain under CC0 1.0 Universal; a copy of the dedication is in
+   licenses/LICENSE-NaturalProof-Lean-CC0. Attribution is not required and is given here.
+
+   Used: 5 files of its NaturalProofs library (Defs, Circuits, Prob, GGM, Main: Boolean
+   circuits, natural properties, pseudorandom generators, the natural-proofs barrier), as the
+   sections CobhamLean/Vendor/NaturalProofs/... of CobhamLean/Library/Part02.lean, outside
+   CobhamLean.Core.
+
+   Modified: import paths renamed; module and import lines dropped and each file's body
+   wrapped in a section.

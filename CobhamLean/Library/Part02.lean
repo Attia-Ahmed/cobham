@@ -9,7799 +9,5394 @@ module
 public import CobhamLean.Library.Part01
 
 /-!
-# Generated library, part 2 of 6
+# Generated library, part 2 of 2
 
-Source files CobhamLean/Vendor/Complexity/OneHotEmitter.lean to CobhamLean/Vendor/Complexity/StackThreeSATSemantics.lean of the generated library (see `CobhamLean.Library` for the bundle notes, licences and the full list), in dependency order; this part imports the previous one, so every source file sees all earlier ones.
+Source files CobhamLean/Machine/SizeCurve.lean to CobhamLean/CobhamLeanRoot.lean of the generated library outside its core (see `CobhamLean.Library` for the bundle notes, licences and the full list), in dependency order; this part imports the previous one, so every source file sees all earlier ones, the core included.
 -/
 
 @[expose] public section
 
-/-! ## Source file `CobhamLean/Vendor/Complexity/OneHotEmitter.lean` (module `CobhamLean.Vendor.Complexity.OneHotEmitter`). Core-only source: compatibility preamble. -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/OneHotEmitter.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
+/-! ## Source file `CobhamLean/Machine/SizeCurve.lean` (module `CobhamLean.Machine.SizeCurve`). Declarations `PNP.Machine.CobhamFP.bitIndex`, `PNP.Machine.CobhamFP.oneInThree_table`, `PNP.Machine.CobhamFP.oneInThree_bitIndex` of this file are in `CobhamLean.Core`. -/
 
 section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
 /-!
-# A first-order emitter for one-hot cell variables
+# The program-size curve of a word function
 
-Each cell has the fixed finite value domain `Fin (d + 1)`.  The descending
-outer loop changes only the order of emitted cell constraints; within a cell
-the emitter produces exactly the established `Constraints.exactlyOne` formula.
+For a word function `F` and a length bound `n`, `sizeCurve F n` is the least size of a Cobham
+program (`WTerm`) that agrees with `F` on every word of length at most `n`.
+
+* `wordsUpTo n`: an explicit list of all words of length at most `n` (`mem_wordsUpTo`).
+* `correctUpTo t F n`: `t` agrees with `F` on all words of length at most `n`; it is decidable
+  for each fixed `t`, `F`, `n` (a finite check over `wordsUpTo n`), when equality of the values
+  of `F` can be evaluated.
+* `exists_correctUpTo`: every `F` and `n` have a correct term, through the finite case table
+  `cobham_restrict` (a function that agrees with `F` on finitely many words and is `[]`
+  elsewhere is in Cobham's class), so `sizeCurve F n` is defined with `Nat.find`.
+* `cobham_iff_sizeCurve_bounded : Cobham F ↔ ∃ B, ∀ n, sizeCurve F n ≤ B`. The converse uses
+  that there are finitely many terms of size at most `B` (`finite_setOf_size_le`, through the
+  injective encoding of length `4 · size`).
+* Corollaries: `¬ PEqNP` iff the size curve of the SAT indicator is unbounded, and the same for
+  the exactly-3-SAT and (≤1,≤2)-SAT indicators.
+* Positive 1-in-3-SAT: `oneInThree : Fin 8 → Bool`, the positive 1-in-3 relation, and `orThree`, the clause
+  relation of exactly-3-SAT; `atom_target` records which of the two the vendored chain uses.
+
+Neither `PEqNP` nor its negation is asserted.
 -/
 
-@[expose] public section
+namespace PNP.Machine.CobhamFP
 
-namespace Complexity.OneHotEmitter
+open Complexity PNP.Machine
 
-open StackTableauEmitter
+/-! ### Words of bounded length -/
 
-/-- In the loop body variable zero denotes the current cell number. -/
-def rowExpressions {n : Nat} (d : Nat) : List (NumExpr (n + 1)) :=
-  (List.finRange (d + 1)).map (fun value =>
-    .add (.mul (.var 0) (.const (d + 1))) (.const value.val))
+/-- All words of length at most `n`. -/
+def wordsUpTo : ℕ → List Word
+  | 0 => [[]]
+  | n + 1 => [] :: (wordsUpTo n).flatMap fun w => [false :: w, true :: w]
 
-/-- Explicit nested arithmetic and clause syntax; the finite domain is fixed. -/
-def program {n : Nat} (d : Nat) (cells : NumExpr n) : ClauseProgram n :=
-  .forDown cells (exactlyOne (rowExpressions d))
-
-theorem eval_rowExpressions {n m : Nat} (d : Nat) (cell : Fin m) (env : Env n) :
-    (rowExpressions (n := n) d).map (fun expr => expr.eval (extend cell.val env)) =
-      CSPSAT.rowVariables d cell := by
-  simp [rowExpressions, CSPSAT.rowVariables, CSPSAT.atomIndex, List.map_map, NumExpr.eval]
-
-/-- Every loop body emits exactly the intended one-hot constraints for its cell. -/
-theorem emit_row {n m : Nat} (d : Nat) (cell : Fin m) (input : SAT.Word) (env : Env n) :
-    (exactlyOne (rowExpressions d)).emit input (extend cell.val env) =
-      Constraints.exactlyOne (CSPSAT.rowVariables d cell) := by
-  rw [emit_exactlyOne, eval_rowExpressions]
-
-/-- Descending cell order is semantically equivalent to the canonical ascending order. -/
-theorem program_correct {n : Nat} (d : Nat) (cells : NumExpr n) (input : SAT.Word) (env : Env n) :
-    Equivalent ((program d cells).emit input env) (CSPSAT.oneHotCNF (cells.eval env) d) := by
-  simp only [program, ClauseProgram.emit_forDown, CSPSAT.oneHotCNF]
-  apply equivalent_flatMap_finRange
-  intro cell
-  rw [emit_row]
-  exact Equivalent.refl _
-
-theorem program_satisfiable_iff {n : Nat} (d : Nat) (cells : NumExpr n)
-    (input : SAT.Word) (env : Env n) :
-    SAT.Satisfiable ((program d cells).emit input env) ↔
-      SAT.Satisfiable (CSPSAT.oneHotCNF (cells.eval env) d) :=
-  (program_correct d cells input env).satisfiable_iff
-
-end Complexity.OneHotEmitter
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/Execution.lean` (module `CobhamLean.Vendor.Complexity.Execution`). Core-only source: compatibility preamble. -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/Execution.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-/-!
-An execution status includes both running and halted configurations. Its total
-one-instruction transition stutters after halting, which allows a computation to
-be represented by a rectangular tableau with a predetermined number of rows.
--/
-
-@[expose] public section
-
-namespace Complexity
-
-/-- A running configuration, or a halted decision together with its final tape. -/
-inductive Status (M : Machine) where
-  | running (config : Config M)
-  | halted (decision : Bool) (tape : Tape)
-
-/-- The tape in either kind of execution status. -/
-def Status.tape {M : Machine} : Status M → Tape
-  | .running c => c.tape
-  | .halted _ t => t
-
-/-- Acceptance is an actual halt with decision `true`. -/
-def Status.Accepted {M : Machine} : Status M → Prop
-  | .running _ => False
-  | .halted b _ => b = true
-
-/-- Execute one instruction, with halted statuses remaining unchanged. -/
-def tick (M : Machine) : Status M → Status M
-  | .halted b t => .halted b t
-  | .running c =>
-    match step M c with
-    | .inl (b, t) => .halted b t
-    | .inr next => .running next
-
-/-- Iterate the concrete instruction transition exactly the given number of
-times. Later ticks stutter if the machine has already halted. -/
-def evolve (M : Machine) : Nat → Status M → Status M
-  | 0, s => s
-  | n + 1, s => evolve M n (tick M s)
-
-@[simp] theorem evolve_halted (M : Machine) (n : Nat) (b : Bool) (t : Tape) :
-    evolve M n (.halted b t) = .halted b t := by
-  induction n with
-  | zero => rfl
-  | succ n ih => exact ih
-
-/-- Either recurrence order describes the same consecutive instruction ticks. -/
-theorem evolve_succ_eq_tick (M : Machine) (n : Nat) (s : Status M) :
-    evolve M (n + 1) s = tick M (evolve M n s) := by
-  induction n generalizing s with
-  | zero => rfl
-  | succ n ih => exact ih (tick M s)
-
-theorem evolve_add (M : Machine) (m n : Nat) (s : Status M) :
-    evolve M (m + n) s = evolve M n (evolve M m s) := by
-  induction m generalizing s with
-  | zero => simp [evolve]
-  | succ m ih => simpa only [Nat.succ_add, evolve] using ih (tick M s)
-
-/-- The status transition and the fuel interpreter are two presentations of
-the same bounded computation, including its entire final tape. -/
-theorem evolve_running_halted_iff (M : Machine) (n : Nat) (c : Config M)
-    (b : Bool) (t : Tape) :
-    evolve M n (.running c) = .halted b t ↔ run M n c = some (b, t) := by
-  induction n generalizing c with
-  | zero => simp [evolve, run]
+theorem mem_wordsUpTo {n : ℕ} {x : Word} : x ∈ wordsUpTo n ↔ x.length ≤ n := by
+  induction n generalizing x with
+  | zero => cases x <;> simp [wordsUpTo]
   | succ n ih =>
-    cases hcode : M.code c.state c.tape.read with
-    | halt decision =>
-      simp [evolve, tick, step, run, hcode]
-    | step a d q =>
-      simpa only [evolve, tick, step, run, hcode] using
-        ih ⟨q, (c.tape.write a).move d⟩
+    rcases x with _ | ⟨b, x⟩
+    · simp [wordsUpTo]
+    · cases b <;> simp [wordsUpTo, ih]
 
-theorem accepted_iff_halted_true (M : Machine) (s : Status M) :
-    s.Accepted ↔ ∃ t, s = .halted true t := by
-  cases s with
-  | running c => simp [Status.Accepted]
-  | halted b t =>
-    cases b <;> simp [Status.Accepted]
+theorem finite_setOf_length_le (n : ℕ) : {x : Word | x.length ≤ n}.Finite :=
+  (wordsUpTo n).finite_toSet.subset fun _ hx => mem_wordsUpTo.2 hx
 
-/-- Acceptance at the last row is equivalent to acceptance by the fuel bound. -/
-theorem evolve_accepted_iff (M : Machine) (n : Nat) (c : Config M) :
-    (evolve M n (.running c)).Accepted ↔
-      ∃ t, run M n c = some (true, t) := by
-  rw [accepted_iff_halted_true]
-  exact exists_congr fun t => evolve_running_halted_iff M n c true t
+/-! ### Correctness up to a length -/
 
-/-- At most two previously implicit cells are materialized by one instruction. -/
-theorem tick_size_le (M : Machine) (s : Status M) :
-    (tick M s).tape.size ≤ s.tape.size + 2 := by
-  cases s with
-  | halted b t => simp [tick, Status.tape]
-  | running c =>
-    cases hcode : M.code c.state c.tape.read with
-    | halt b => simp [tick, step, hcode, Status.tape]
-    | step a d q =>
-      simpa only [tick, step, hcode, Status.tape] using c.tape.move_write_size_le a d
+/-- `t` agrees with `F` on every word of length at most `n`. -/
+def correctUpTo (t : WTerm) (F : Word → Word) (n : ℕ) : Prop :=
+  ∀ x : Word, x.length ≤ n → t.eval x = F x
 
-/-- All rows, including rows of a computation that has not halted, have a
-linear bound on the amount of explicitly represented tape. -/
-theorem evolve_size_le (M : Machine) (n : Nat) (s : Status M) :
-    (evolve M n s).tape.size ≤ s.tape.size + 2 * n := by
-  induction n generalizing s with
-  | zero => simp [evolve]
-  | succ n ih =>
-    have hs := tick_size_le M s
-    have ht := ih (tick M s)
-    change (evolve M n (tick M s)).tape.size ≤ s.tape.size + 2 * (n + 1)
-    omega
+theorem correctUpTo_iff_forall_mem (t : WTerm) (F : Word → Word) (n : ℕ) :
+    correctUpTo t F n ↔ ∀ x ∈ wordsUpTo n, t.eval x = F x :=
+  forall_congr' fun _ => imp_congr_left mem_wordsUpTo.symm
 
-theorem evolve_initial_size_le (M : Machine) (n : Nat) (input : List Bool) :
-    (evolve M n (.running (initial M input))).tape.size ≤ input.length + 2 * n := by
-  simpa only [Status.tape, initial, Tape.size_ofInput] using
-    evolve_size_le M n (.running (initial M input))
+/-- Correctness up to `n` is a finite check. -/
+instance (t : WTerm) (F : Word → Word) (n : ℕ) : Decidable (correctUpTo t F n) :=
+  decidable_of_iff _ (correctUpTo_iff_forall_mem t F n).symm
 
-/-- Equal finite control and blank-padded tapes describe the same status. -/
-def Status.Equivalent {M : Machine} : Status M → Status M → Prop
-  | .running c, .running c' => c.state = c'.state ∧ c.tape.Equivalent c'.tape
-  | .halted b t, .halted b' t' => b = b' ∧ t.Equivalent t'
-  | _, _ => False
+example : correctUpTo .id (fun x => x) 2 := by decide
 
-namespace Status.Equivalent
+example : correctUpTo .nil (fun _ => []) 3 := by decide
 
-theorem refl (M : Machine) (s : Status M) : s.Equivalent s := by
-  cases s <;> exact ⟨rfl, Tape.Equivalent.refl _⟩
+example : ¬ correctUpTo .nil (fun x => x) 1 := by decide
 
-theorem symm {M : Machine} {s s' : Status M} (h : s.Equivalent s') :
-    s'.Equivalent s := by
-  cases s <;> cases s' <;>
-    simp only [Status.Equivalent] at * <;> exact ⟨h.1.symm, h.2.symm⟩
+theorem correctUpTo.mono {t : WTerm} {F : Word → Word} {m n : ℕ} (h : correctUpTo t F n)
+    (hmn : m ≤ n) : correctUpTo t F m :=
+  fun x hx => h x (hx.trans hmn)
 
-theorem tape {M : Machine} {s s' : Status M} (h : s.Equivalent s') :
-    s.tape.Equivalent s'.tape := by
-  cases s <;> cases s' <;>
-    simp only [Status.Equivalent, Status.tape] at * <;> exact h.2
+/-- A function that agrees with `F` on the words of a finite list and is `[]` elsewhere is in
+Cobham's class. -/
+theorem cobham_restrict (F : Word → Word) :
+    ∀ L : List Word, Cobham (fun x => if x ∈ L then F x else [])
+  | [] => (Cobham.nil).congr fun x => by simp
+  | c :: L => (cobham_ite_eq c Cobham.id (cobham_const (F c)) (cobham_restrict F L)).congr
+      fun x => by
+        by_cases h : x = c
+        · subst h; simp
+        · simp [h]
 
-theorem accepted {M : Machine} {s s' : Status M} (h : s.Equivalent s') :
-    s.Accepted ↔ s'.Accepted := by
-  cases s <;> cases s' <;>
-    simp only [Status.Equivalent, Status.Accepted] at *
-  rw [h.1]
+/-- Every function is computed correctly up to every length by some term. -/
+theorem exists_correctUpTo (F : Word → Word) (n : ℕ) : ∃ t : WTerm, correctUpTo t F n := by
+  obtain ⟨t, ht⟩ := exists_wterm_of_cobham (cobham_restrict F (wordsUpTo n))
+  refine ⟨t, fun x hx => ?_⟩
+  rw [ht]
+  simp [mem_wordsUpTo.2 hx]
 
-end Status.Equivalent
+/-! ### The size curve -/
 
-/-- The instruction transition is independent of redundant stored blanks. -/
-theorem tick_equivalent (M : Machine) (s s' : Status M) (h : s.Equivalent s') :
-    (tick M s).Equivalent (tick M s') := by
-  cases s with
-  | halted b t =>
-    cases s' with
-    | halted b' t' => exact h
-    | running c' => exact False.elim h
-  | running c =>
-    cases s' with
-    | halted b' t' => exact False.elim h
-    | running c' =>
-      obtain ⟨q, t⟩ := c
-      obtain ⟨q', t'⟩ := c'
-      obtain ⟨rfl, ht⟩ := h
-      simp only [tick, step]
-      rw [← ht.read]
-      cases hcode : M.code q t.read with
-      | halt b => exact ⟨rfl, ht⟩
-      | step a d q' => exact ⟨rfl, (ht.write a).move d⟩
+theorem exists_size_correctUpTo (F : Word → Word) (n : ℕ) :
+    ∃ s, ∃ t : WTerm, t.size ≤ s ∧ correctUpTo t F n :=
+  let ⟨t, ht⟩ := exists_correctUpTo F n
+  ⟨t.size, t, le_rfl, ht⟩
 
-theorem evolve_equivalent (M : Machine) (n : Nat) (s s' : Status M)
-    (h : s.Equivalent s') : (evolve M n s).Equivalent (evolve M n s') := by
-  induction n generalizing s s' with
-  | zero => exact h
-  | succ n ih => exact ih _ _ (tick_equivalent M s s' h)
+open Classical in
+/-- The least size of a term that agrees with `F` on all words of length at most `n`. -/
+noncomputable def sizeCurve (F : Word → Word) (n : ℕ) : ℕ :=
+  Nat.find (exists_size_correctUpTo F n)
 
-end Complexity
-end
-end
+theorem exists_sizeCurve (F : Word → Word) (n : ℕ) :
+    ∃ t : WTerm, t.size ≤ sizeCurve F n ∧ correctUpTo t F n := by
+  classical
+  exact Nat.find_spec (exists_size_correctUpTo F n)
 
-/-! ## Source file `CobhamLean/Vendor/Complexity/BoundedExecution.lean` (module `CobhamLean.Vendor.Complexity.BoundedExecution`). Core-only source: compatibility preamble. -/
+theorem sizeCurve_le {F : Word → Word} {n : ℕ} {t : WTerm} (ht : correctUpTo t F n) :
+    sizeCurve F n ≤ t.size := by
+  classical
+  exact Nat.find_min' (exists_size_correctUpTo F n) ⟨t, le_rfl, ht⟩
 
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/BoundedExecution.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-/-!
-Finite tape windows for bounded computations. Every tape half has exactly the
-chosen width. The finite transition pads with blanks and discards cells outside
-the window; the simulation theorem proves that the discarded cells cannot affect
-the computation within the stated horizon.
--/
-
-@[expose] public section
-
-namespace Complexity
-
-/-- A list window padded with blanks to exactly `width` symbols. -/
-def symbolWindow (xs : List Symbol) (width : Nat) : List Symbol :=
-  (xs ++ List.replicate width Symbol.blank).take width
-
-@[simp] theorem symbolWindow_length (xs : List Symbol) (width : Nat) :
-    (symbolWindow xs width).length = width := by
-  simp only [symbolWindow, List.length_take, List.length_append, List.length_replicate]
-  apply Nat.min_eq_left
+/-- There are finitely many terms of size at most `B`. -/
+theorem finite_setOf_size_le (B : ℕ) : {t : WTerm | t.size ≤ B}.Finite := by
+  refine ((finite_setOf_length_le (4 * B)).preimage
+    WTerm.encode_injective.injOn).subset fun t ht => ?_
+  simp only [Set.mem_preimage, Set.mem_ofPred_eq, WTerm.length_encode] at ht ⊢
   omega
 
-theorem symbolWindow_getD_lt (xs : List Symbol) (width i : Nat) (hi : i < width) :
-    (symbolWindow xs width).getD i .blank = xs.getD i .blank := by
-  simp only [symbolWindow, List.getD, List.getElem?_take, ite_eq_left hi]
-  exact BlankEq.append_blanks xs width i
+/-- **Cobham's class is the class of bounded size curves.** -/
+theorem cobham_iff_sizeCurve_bounded {F : Word → Word} :
+    Cobham F ↔ ∃ B, ∀ n, sizeCurve F n ≤ B := by
+  constructor
+  · intro hF
+    obtain ⟨t, rfl⟩ := exists_wterm_of_cobham hF
+    exact ⟨t.size, fun n => sizeCurve_le fun _ _ => rfl⟩
+  · rintro ⟨B, hB⟩
+    rw [cobham_iff_exists_wterm]
+    by_contra hne
+    have hfail : ∀ t : WTerm, ∃ x, t.eval x ≠ F x := fun t => by
+      by_contra h
+      push Not at h
+      exact hne ⟨t, funext h⟩
+    classical
+    let len : WTerm → ℕ := fun t => (hfail t).choose.length
+    let N := (finite_setOf_size_le B).toFinset.sup len
+    obtain ⟨t, hts, htc⟩ := exists_sizeCurve F N
+    have hmem : t ∈ (finite_setOf_size_le B).toFinset := by
+      simpa using hts.trans (hB N)
+    exact (hfail t).choose_spec (htc _ (Finset.le_sup (f := len) hmem))
 
-theorem symbolWindow_getD_ge (xs : List Symbol) (width i : Nat) (hi : width ≤ i) :
-    (symbolWindow xs width).getD i .blank = .blank := by
-  simp [symbolWindow, List.getD, show ¬ i < width by omega]
+theorem not_cobham_iff_sizeCurve_unbounded {F : Word → Word} :
+    ¬ Cobham F ↔ ∀ B, ∃ n, B < sizeCurve F n := by
+  rw [cobham_iff_sizeCurve_bounded]
+  push Not
+  rfl
 
-namespace BlankEq
+/-! ### `¬ PEqNP` as an unbounded size curve -/
 
-/-- Truncating an equivalent representation is safe when the reference list
-has no stored cells beyond the truncation point. -/
-theorem take_of_length_le {xs ys : List Symbol} (h : BlankEq xs ys)
-    (width : Nat) (hy : ys.length ≤ width) : BlankEq (xs.take width) ys := by
-  intro n
-  simp only [List.getD, List.getElem?_take]
-  by_cases hn : n < width
-  · rw [ite_eq_left hn]
-    exact h n
-  · rw [ite_eq_right hn, List.getElem?_eq_none (show ys.length ≤ n by omega)]
+theorem not_pEqNP_iff_sizeCurve_unbounded :
+    ¬ PEqNP ↔ ∀ B, ∃ n, B < sizeCurve satIndicator n :=
+  (not_congr pEqNP_iff_cobham_sat).trans not_cobham_iff_sizeCurve_unbounded
 
-theorem window {xs ys : List Symbol} (h : BlankEq xs ys)
-    (width : Nat) (hy : ys.length ≤ width) : BlankEq (symbolWindow xs width) ys :=
-  ((append_blanks xs width).trans h).take_of_length_le width hy
+theorem not_pEqNP_iff_sizeCurve_exactThreeSAT_unbounded :
+    ¬ PEqNP ↔ ∀ B, ∃ n, B < sizeCurve (indicator SAT.ExactThreeSAT) n :=
+  (nonempty_worldInvariant_iff.symm.trans not_cobham_exactThreeSAT_iff.symm).trans
+    not_cobham_iff_sizeCurve_unbounded
 
-end BlankEq
+theorem not_pEqNP_iff_sizeCurve_leOneLeTwoSAT_unbounded :
+    ¬ PEqNP ↔ ∀ B, ∃ n, B < sizeCurve (indicator SAT.LeOneLeTwoSAT) n :=
+  (nonempty_worldInvariant_iff.symm.trans not_cobham_leOneLeTwoSAT_iff.symm).trans
+    not_cobham_iff_sizeCurve_unbounded
 
-namespace Tape
+/-! ### Positive 1-in-3-SAT -/
 
-theorem read_eq_getD (t : Tape) : t.read = t.right.getD 0 .blank := by
-  exact List.headD_eq_getD
+/-! `PNP.Machine.CobhamFP.bitIndex`, `PNP.Machine.CobhamFP.oneInThree_table`, `PNP.Machine.CobhamFP.oneInThree_bitIndex`: in `CobhamLean.Core` (core extract of this file). -/
 
-theorem write_left_getD (t : Tape) (a : Symbol) (i : Nat) :
-    (t.write a).left.getD i .blank = t.left.getD i .blank := rfl
+/-- The clause relation of exactly-3-SAT: a three-literal clause is false exactly when all three
+literal values are false, i.e. the relation `{0,1}³ \ {000}`. -/
+def orThree (i : Fin 8) : Bool :=
+  i.val != 0
 
-theorem write_right_getD_zero (t : Tape) (a : Symbol) :
-    (t.write a).right.getD 0 .blank = a := rfl
+theorem evalClause_three (v : SAT.Assignment) (l₁ l₂ l₃ : SAT.Literal) :
+    SAT.evalClause v [l₁, l₂, l₃] =
+      orThree (bitIndex (SAT.evalLiteral v l₁) (SAT.evalLiteral v l₂) (SAT.evalLiteral v l₃)) := by
+  simp only [SAT.evalClause, List.any_cons, List.any_nil, Bool.or_false]
+  cases SAT.evalLiteral v l₁ <;> cases SAT.evalLiteral v l₂ <;> cases SAT.evalLiteral v l₃ <;>
+    decide
 
-theorem write_right_getD_succ (t : Tape) (a : Symbol) (i : Nat) :
-    (t.write a).right.getD (i + 1) .blank = t.right.getD (i + 1) .blank := by
-  cases t with
-  | mk left right => cases right <;> simp [write]
+theorem oneInThree_ne_orThree : oneInThree ≠ orThree := fun h => by
+  have := congrFun h 3
+  revert this
+  decide
 
-theorem getD_drop_one (xs : List Symbol) (i : Nat) :
-    (xs.drop 1).getD i .blank = xs.getD (i + 1) .blank := by
-  cases xs <;> simp
+/-- **Atom target.** The vendored `SAT.ExactThreeSAT` is *not* positive 1-in-3-SAT: it is
+exactly-3-SAT with negated literals allowed (every clause has three literals on three distinct
+variables), and a clause is satisfied under the relation `orThree` (`evalClause_three`), not
+`oneInThree` (`oneInThree_ne_orThree`). Positive 1-in-3-SAT is not in the vendored library.
+What is linked is the exactly-3-SAT indicator: its size curve is unbounded iff `¬ PEqNP`. -/
+theorem atom_target :
+    (∀ (v : SAT.Assignment) (l₁ l₂ l₃ : SAT.Literal), SAT.evalClause v [l₁, l₂, l₃] =
+      orThree (bitIndex (SAT.evalLiteral v l₁) (SAT.evalLiteral v l₂)
+        (SAT.evalLiteral v l₃))) ∧
+    (¬ PEqNP ↔ ∀ B, ∃ n, B < sizeCurve (indicator SAT.ExactThreeSAT) n) :=
+  ⟨evalClause_three, not_pEqNP_iff_sizeCurve_exactThreeSAT_unbounded⟩
 
-theorem move_left_left_getD (t : Tape) (i : Nat) :
-    (t.move .left).left.getD i .blank = t.left.getD (i + 1) .blank := by
-  rw [move_left_eq]
-  exact getD_drop_one _ _
+end PNP.Machine.CobhamFP
+end
 
-theorem move_left_right_getD_zero (t : Tape) :
-    (t.move .left).right.getD 0 .blank = t.left.getD 0 .blank := by
-  rw [move_left_eq]
-  exact List.headD_eq_getD
+/-! ## Source file `CobhamLean/Machine/AtomOneInThree.lean` (module `CobhamLean.Machine.AtomOneInThree`). Declarations `PNP.Machine.CobhamFP.oneInThreeSAT_np_complete` and the two non-vacuity examples of this file are in `CobhamLean.Core`. -/
 
-theorem move_left_right_getD_succ (t : Tape) (i : Nat) :
-    (t.move .left).right.getD (i + 1) .blank = t.right.getD i .blank := by
-  rw [move_left_eq]
-  exact List.getD_cons_succ
+section
+/-!
+# Positive 1-in-3-SAT
 
-theorem move_right_left_getD_zero (t : Tape) :
-    (t.move .right).left.getD 0 .blank = t.right.getD 0 .blank := by
-  rw [move_right_eq]
-  exact List.headD_eq_getD
+`Machine/SizeCurve.lean` defines the 1-in-3 relation `oneInThree`, the ternary relation `{001, 010, 100}`,
+and records (`atom_target`) that the NP-complete restricted target of the vendored library is
+exactly-3-SAT, whose clause relation is `orThree`, not `oneInThree`. This file closes that gap:
+the language of positive 1-in-3-SAT is NP-complete in the vendored machine model, and it is an exact entry
+point of the reduction chain.
 
-theorem move_right_left_getD_succ (t : Tape) (i : Nat) :
-    (t.move .right).left.getD (i + 1) .blank = t.left.getD i .blank := by
-  rw [move_right_eq]
-  exact List.getD_cons_succ
+* `PNP.Machine.Atom.OneInThreeSAT` (`Machine/Atom/Gadget.lean`): positive 1-in-3-SAT, the codes
+  `SAT.encode f` of formulas whose clauses have three positive literals on distinct variables,
+  with an assignment making exactly one variable true per clause; on a clause `[x, y, z]` this
+  is `oneInThree (bitIndex (a x) (a y) (a z))` (`exactlyOne_iff_oneInThree`).
+* `oneInThreeSAT_inNP` (`Machine/Atom/Membership.lean`) and `oneInThreeSAT_npHard`
+  (`Machine/Atom/Hardness.lean`, through the clause gadget at every clause node of the vendored
+  exactly-3 Cook–Levin program; `exactThreeSAT_polyRed_oneInThreeSAT` is an instance).
+* `oneInThreeSAT_np_complete`, the hub instance `oneInThreeTarget`, `not_cobham_oneInThree_iff`,
+  `refuter_oneInThree_iff_not_pEqNP`, and `not_pEqNP_iff_sizeCurve_oneInThree_unbounded`: the
+  size curve of the indicator of positive 1-in-3-SAT is unbounded iff `¬ PEqNP`.
 
-theorem move_right_right_getD (t : Tape) (i : Nat) :
-    (t.move .right).right.getD i .blank = t.right.getD (i + 1) .blank := by
-  rw [move_right_eq]
-  exact getD_drop_one _ _
+Neither `PEqNP` nor its negation is asserted.
+-/
 
-/-- Store exactly `width` cells on each side of the head, including the cell
-under the head on the right side. -/
-def window (t : Tape) (width : Nat) : Tape :=
-  ⟨symbolWindow t.left width, symbolWindow t.right width⟩
+namespace PNP.Machine.CobhamFP
 
-@[simp] theorem window_left_length (t : Tape) (width : Nat) :
-    (t.window width).left.length = width := symbolWindow_length _ _
+open Complexity PNP.Machine PNP.Machine.Atom
 
-@[simp] theorem window_right_length (t : Tape) (width : Nat) :
-    (t.window width).right.length = width := symbolWindow_length _ _
+noncomputable section
 
-theorem window_left_getD_lt (t : Tape) (width i : Nat) (hi : i < width) :
-    (t.window width).left.getD i .blank = t.left.getD i .blank :=
-  symbolWindow_getD_lt _ _ _ hi
+/-! `PNP.Machine.CobhamFP.oneInThreeSAT_np_complete` and the two non-vacuity examples: in `CobhamLean.Core` (core extract of this file). -/
 
-theorem window_right_getD_lt (t : Tape) (width i : Nat) (hi : i < width) :
-    (t.window width).right.getD i .blank = t.right.getD i .blank :=
-  symbolWindow_getD_lt _ _ _ hi
+/-- Entry point: the positive 1-in-3-SAT indicator (exact). -/
+def oneInThreeTarget : ExactFailureTarget :=
+  ExactFailureTarget.ofNPComplete OneInThreeSAT oneInThreeSAT_np_complete
 
-/-- Windowing a representation is sound whenever the reference tape fits. -/
-theorem Equivalent.window {t u : Tape} (h : t.Equivalent u)
-    (width : Nat) (hu : u.size ≤ width) : (t.window width).Equivalent u := by
-  have hl : u.left.length ≤ width := by simp only [size] at hu; omega
-  have hr : u.right.length ≤ width := by simp only [size] at hu; omega
-  exact ⟨h.1.window width hl, h.2.window width hr⟩
+theorem oneInThreeTarget_F : oneInThreeTarget.F = indicator OneInThreeSAT := rfl
 
-theorem window_equivalent (t : Tape) (width : Nat) (h : t.size ≤ width) :
-    (t.window width).Equivalent t := (Equivalent.refl t).window width h
+/-- The positive 1-in-3-SAT indicator is outside Cobham's class iff there is a closed
+invariant. -/
+theorem not_cobham_oneInThree_iff :
+    ¬ Cobham (indicator OneInThreeSAT) ↔ Nonempty WorldInvariant :=
+  ⟨oneInThreeTarget.bridge, oneInThreeTarget.exact⟩
 
-end Tape
+theorem refuter_oneInThree_iff : Refuter (indicator OneInThreeSAT) ↔ Nonempty WorldInvariant :=
+  oneInThreeTarget.refuter_iff
 
-/-- Window the tape, preserving finite control and the halting decision. -/
-def Status.window {M : Machine} (s : Status M) (width : Nat) : Status M :=
-  match s with
-  | .running c => .running ⟨c.state, c.tape.window width⟩
-  | .halted b t => .halted b (t.window width)
+theorem refuter_oneInThree_iff_not_pEqNP : Refuter (indicator OneInThreeSAT) ↔ ¬ PEqNP :=
+  refuter_oneInThree_iff.trans nonempty_worldInvariant_iff
 
-@[simp] theorem Status.window_tape {M : Machine} (s : Status M) (width : Nat) :
-    (s.window width).tape = s.tape.window width := by cases s <;> rfl
+theorem refuter_oneInThree_iff_refuter_sat :
+    Refuter (indicator OneInThreeSAT) ↔ Refuter satIndicator :=
+  refuter_oneInThree_iff.trans refuter_sat_iff_nonempty.symm
 
-theorem Status.Equivalent.window {M : Machine} {s s' : Status M}
-    (h : s.Equivalent s') (width : Nat) (hsize : s'.tape.size ≤ width) :
-    (s.window width).Equivalent s' := by
-  cases s <;> cases s' <;>
-    simp only [Status.Equivalent, Status.window, Status.tape] at * <;>
-    exact ⟨h.1, h.2.window width hsize⟩
+/-- **`¬ PEqNP` as the size curve of positive 1-in-3-SAT.** -/
+theorem not_pEqNP_iff_sizeCurve_oneInThree_unbounded :
+    ¬ PEqNP ↔ ∀ B, ∃ n, B < sizeCurve (indicator OneInThreeSAT) n :=
+  (nonempty_worldInvariant_iff.symm.trans not_cobham_oneInThree_iff.symm).trans
+    not_cobham_iff_sizeCurve_unbounded
 
-/-- The finite-row transition: execute one local instruction, then maintain
-exactly the prescribed number of cells on each side of the head. -/
-def tickWindow (M : Machine) (width : Nat) (s : Status M) : Status M :=
-  (tick M s).window width
+/-- **Positive 1-in-3-SAT gap is closed.** The clause relation of `OneInThreeSAT` is positive 1-in-3-SAT
+`oneInThree`, and the size curve of its indicator is unbounded iff `¬ PEqNP`. -/
+theorem atom_closed :
+    (∀ (a : SAT.Assignment) (x y z : ℕ), ExactlyOne a [P x, P y, P z] ↔
+      oneInThree (bitIndex (a x) (a y) (a z)) = true) ∧
+    (¬ PEqNP ↔ ∀ B, ∃ n, B < sizeCurve (indicator OneInThreeSAT) n) :=
+  ⟨exactlyOne_iff_oneInThree, not_pEqNP_iff_sizeCurve_oneInThree_unbounded⟩
 
-/-- Iteration of the finite-row transition. -/
-def evolveWindow (M : Machine) (width : Nat) : Nat → Status M → Status M
-  | 0, s => s
-  | n + 1, s => evolveWindow M width n (tickWindow M width s)
+end
 
-theorem evolveWindow_succ_eq_tickWindow (M : Machine) (width n : Nat) (s : Status M) :
-    evolveWindow M width (n + 1) s = tickWindow M width (evolveWindow M width n s) := by
+end PNP.Machine.CobhamFP
+end
+
+/-! ## Source file `CobhamLean/Machine/FailureNoGo.lean` (module `CobhamLean.Machine.FailureNoGo`). -/
+
+section
+/-!
+# No-go lemmas for separating properties of Cobham's class
+
+Each lemma below says that a whole class of candidate separating properties (measures, inverter-side
+measures, closure arguments, stage hierarchies) cannot separate the SAT indicator from Cobham's
+class. They are checks to run on a candidate before any work is spent on it.
+
+* **NG1, ceiling.** If a Cobham program `f₀` has measure at least that of the SAT indicator at
+  every size (or after a reindexing absorbed by the bounds), the measure is no separating property
+  (`not_satExceeds_of_dominated`, `BoundedMeasure.not_dominated`,
+  `BoundedMeasure.not_dominated_reindex`). In particular, a measure with a pointwise ceiling
+  attained by a Cobham program is no bounded measure (`not_boundedMeasure_of_cap_attained`).
+* **NG2, involution ceiling.** A measure that is bounded on Cobham's class cannot make every inverter
+  of a Cobham map that is its own inverse on its range large: the map inverts itself
+  (`not_inverseHard_of_selfInverse`, `not_inverseHard_of_involutive`). The maps
+  `T_h ⟨x, b⟩ = ⟨x, b ⊕ [head of h x is true]⟩` (flip the first bit of `b`) are such maps for every
+  Cobham `h` (`cobham_condFlipMap`, `invertsOnRange_condFlipMap`).
+* **NG8 (a), trivial oracle check.** A closure argument that works for every added base piece
+  also works when the added piece is the SAT indicator itself (`no_oracleUniform_invariant`,
+  `WorldInvariant.not_closedWith_sat`, `CobhamWith`). `no_oracleUniform_invariant` is a
+  tautological record (instantiate `O := satIndicator`); no theorem here relates `CobhamWith O`
+  to an oracle P vs NP statement in the sense of Baker–Gill–Solovay.
+* **NG6, the recursion field reduces to one function.** A property with the six base fields and
+  the composition and pairing fields (no recursion field) that holds at the universal reader
+  `univOut` holds on the whole class (`CompPairClosed.cobham_sub`), so a closed invariant is the
+  same as such a property that holds at `univOut` and fails at SAT
+  (`nonempty_worldInvariant_iff_universal`, a reformulation of `¬ PEqNP`).
+* **NG5, stage collapse.** The recursion-nesting hierarchy `LrnStage` exhausts Cobham's class at
+  one fixed level `K` (`lrnStage_collapse`); the derivation-depth layers `CobhamDepth k` are
+  finite sets of functions (`cobhamDepth_finite`).
+
+Neither `PEqNP` nor its negation is asserted.
+-/
+
+namespace PNP.Machine.CobhamFP
+
+open Complexity PNP.Machine PNP.Machine.Pairing PNP.Machine.OneWay PNP.Machine.Arith
+
+noncomputable section
+
+/-! ### NG1. Ceiling lemma -/
+
+/-- **Ceiling lemma, reindexed form.** Let `μ` be bounded on Cobham's class by the family `B`, and let a
+Cobham program `f₀` dominate the SAT indicator after a reindexing `q` that the family absorbs
+(`B c (q n) ≤ B c' n`). Then `μ` does not exceed every bound on SAT.
+
+Kills: every measure for which some easy program is at least as large as SAT at every size. -/
+theorem not_satExceeds_of_dominated_reindex {μ : (Word → Word) → ℕ → ℕ} {B : ℕ → ℕ → ℕ}
+    (hworld : ∀ g, Cobham g → ∃ c, ∀ n, μ g n ≤ B c n)
+    {f₀ : Word → Word} (h₀ : Cobham f₀) (q : ℕ → ℕ) (hq : ∀ c, ∃ c', ∀ n, B c (q n) ≤ B c' n)
+    (hdom : ∀ n, μ satIndicator n ≤ μ f₀ (q n)) :
+    ¬ ∀ c, ∃ n, B c n < μ satIndicator n := by
+  intro hS
+  obtain ⟨c, hc⟩ := hworld f₀ h₀
+  obtain ⟨c', hc'⟩ := hq c
+  obtain ⟨n, hn⟩ := hS c'
+  exact absurd (((hdom n).trans (hc (q n))).trans (hc' n)) (not_le.2 hn)
+
+/-- **Ceiling lemma.** A measure bounded on Cobham's class, and dominated on SAT pointwise by one Cobham
+program, does not exceed every bound on SAT. -/
+theorem not_satExceeds_of_dominated {μ : (Word → Word) → ℕ → ℕ} {B : ℕ → ℕ → ℕ}
+    (hworld : ∀ g, Cobham g → ∃ c, ∀ n, μ g n ≤ B c n)
+    {f₀ : Word → Word} (h₀ : Cobham f₀) (hdom : ∀ n, μ satIndicator n ≤ μ f₀ n) :
+    ¬ ∀ c, ∃ n, B c n < μ satIndicator n :=
+  not_satExceeds_of_dominated_reindex hworld h₀ id (fun c => ⟨c, fun _ => le_rfl⟩) hdom
+
+/-- The closure fields of a bounded measure bound it on every Cobham function. -/
+theorem BoundedMeasure.bounded_of_cobham (M : BoundedMeasure) {g : Word → Word} (hg : Cobham g) :
+    ∃ c, ∀ n, M.μ g n ≤ M.B c n :=
+  cobham_sub_invariant M.toWorldInvariant hg
+
+/-- **NG1 for bounded measures, reindexed.** -/
+theorem BoundedMeasure.not_dominated_reindex (M : BoundedMeasure) {f₀ : Word → Word}
+    (h₀ : Cobham f₀) (q : ℕ → ℕ) (hq : ∀ c, ∃ c', ∀ n, M.B c (q n) ≤ M.B c' n)
+    (hdom : ∀ n, M.μ satIndicator n ≤ M.μ f₀ (q n)) : False :=
+  not_satExceeds_of_dominated_reindex (fun _ hg => M.bounded_of_cobham hg) h₀ q hq hdom
+    M.sat_exceeds
+
+/-- **NG1 for bounded measures.** A bounded measure cannot be dominated on SAT by a Cobham
+program. -/
+theorem BoundedMeasure.not_dominated (M : BoundedMeasure) {f₀ : Word → Word} (h₀ : Cobham f₀)
+    (hdom : ∀ n, M.μ satIndicator n ≤ M.μ f₀ n) : False :=
+  M.not_dominated_reindex h₀ id (fun c => ⟨c, fun _ => le_rfl⟩) hdom
+
+/-- **Cap form.** If `μ` never exceeds `cap` and a Cobham program attains `cap` at every size, then
+no bound family makes `μ` a bounded measure.
+
+Kills: truth-table style measures whose maximum is reached by an easy function (parity, AND,
+palindrome, sorting the bits). -/
+theorem not_boundedMeasure_of_cap_attained (μ : (Word → Word) → ℕ → ℕ) (cap : ℕ → ℕ)
+    (hcap : ∀ f n, μ f n ≤ cap n) {f₀ : Word → Word} (h₀ : Cobham f₀)
+    (hatt : ∀ n, μ f₀ n = cap n) : ¬ ∃ M : BoundedMeasure, M.μ = μ := by
+  rintro ⟨M, rfl⟩
+  exact M.not_dominated h₀ fun n => (hatt n).symm ▸ hcap _ n
+
+/-- The truncated output length on the all-ones input, `min n |f 1ⁿ|`. -/
+def truncOutLength (f : Word → Word) (n : ℕ) : ℕ := min n (f (List.replicate n true)).length
+
+/-- An instance of the cap form: the identity attains the cap `n` of `truncOutLength`, so it is
+no bounded measure, whatever the bound family. -/
+example : ¬ ∃ M : BoundedMeasure, M.μ = truncOutLength :=
+  not_boundedMeasure_of_cap_attained truncOutLength id (fun _ _ => min_le_left _ _) Cobham.id
+    fun n => by simp [truncOutLength]
+
+/-- The hypotheses of `not_satExceeds_of_dominated` are satisfiable: `truncOutLength` is bounded
+on Cobham's class by `B c n = n`, and the identity dominates every function. -/
+example : ¬ ∀ _c : ℕ, ∃ n, n < truncOutLength satIndicator n :=
+  not_satExceeds_of_dominated (B := fun _ n => n) (fun _ _ => ⟨0, fun _ => min_le_left _ _⟩)
+    Cobham.id fun n => by simp [truncOutLength]
+
+/-! ### NG2. Involution ceiling -/
+
+/-- **Involution ceiling.** Let `μ` be bounded on Cobham's class by `B`. If a Cobham program `f` is its own
+inverse on its range, then not every inverter of `f` has `μ` above every bound: `f` itself is a
+Cobham inverter.
+
+Kills: every inverse-side measure that a self-inverse easy map saturates. -/
+theorem not_inverseHard_of_selfInverse {μ : (Word → Word) → ℕ → ℕ} {B : ℕ → ℕ → ℕ}
+    (hworld : ∀ g, Cobham g → ∃ c, ∀ n, μ g n ≤ B c n)
+    {f : Word → Word} (hf : Cobham f) (hinv : InvertsOnRange f f) :
+    ¬ ∀ g, InvertsOnRange f g → ∀ c, ∃ n, B c n < μ g n := by
+  intro h
+  obtain ⟨c, hc⟩ := hworld f hf
+  obtain ⟨n, hn⟩ := h f hinv c
+  exact absurd (hc n) (not_le.2 hn)
+
+theorem invertsOnRange_self_of_involutive {f : Word → Word} (h : Function.Involutive f) :
+    InvertsOnRange f f := fun y _ => h y
+
+/-- **Involution ceiling, involutive form.** -/
+theorem not_inverseHard_of_involutive {μ : (Word → Word) → ℕ → ℕ} {B : ℕ → ℕ → ℕ}
+    (hworld : ∀ g, Cobham g → ∃ c, ∀ n, μ g n ≤ B c n)
+    {f : Word → Word} (hf : Cobham f) (hinv : Function.Involutive f) :
+    ¬ ∀ g, InvertsOnRange f g → ∀ c, ∃ n, B c n < μ g n :=
+  not_inverseHard_of_selfInverse hworld hf (invertsOnRange_self_of_involutive hinv)
+
+/-- Flip the first bit of a word (`[] ↦ []`). -/
+def flipHead (w : Word) : Word := headCase w [] (true :: w.tail) (false :: w.tail)
+
+theorem flipHead_flipHead (w : Word) : flipHead (flipHead w) = w := by
+  rcases w with _ | ⟨_ | _, w⟩ <;> rfl
+
+theorem cobham_flipHead : Cobham flipHead :=
+  cobham_headCase Cobham.id Cobham.nil (Cobham.comp (Cobham.cons true) cobham_tail)
+    (Cobham.comp (Cobham.cons false) cobham_tail)
+
+/-- `b ⊕ [head of a is true]`: flip the first bit of `b` when `a` starts with `true`. -/
+def condFlip (a b : Word) : Word := headCase a b b (flipHead b)
+
+theorem condFlip_condFlip (a b : Word) : condFlip a (condFlip a b) = b := by
+  rcases a with _ | ⟨_ | _, a⟩ <;> simp [condFlip, headCase, flipHead_flipHead]
+
+/-- The map `T_h ⟨x, b⟩ = ⟨x, b ⊕ [head of h x is true]⟩`. -/
+def condFlipMap (h : Word → Word) (w : Word) : Word :=
+  pairWords (pairFst w) (condFlip (h (pairFst w)) (pairSnd w))
+
+theorem cobham_condFlipMap {h : Word → Word} (hh : Cobham h) : Cobham (condFlipMap h) :=
+  Cobham.pair Cobham.fst (cobham_headCase (Cobham.comp hh Cobham.fst) Cobham.snd Cobham.snd
+    (Cobham.comp cobham_flipHead Cobham.snd))
+
+/-- `T_h` is its own inverse on its range (it is involutive on pair words). -/
+theorem invertsOnRange_condFlipMap (h : Word → Word) :
+    InvertsOnRange (condFlipMap h) (condFlipMap h) := by
+  rintro _ ⟨w, rfl⟩
+  simp [condFlipMap, condFlip_condFlip]
+
+/-- An instance of NG2 with satisfiable hypotheses: for `T_h`, with `h` the identity, and any
+measure bounded on Cobham's class (here `μ = 0`), not every inverter is above every bound. -/
+example : ¬ ∀ g, InvertsOnRange (condFlipMap id) g → ∀ c : ℕ, ∃ n : ℕ, c < (fun _ _ => 0) g n :=
+  not_inverseHard_of_selfInverse (μ := fun _ _ => 0) (B := fun c _ => c)
+    (fun _ _ => ⟨0, fun _ => le_rfl⟩) (cobham_condFlipMap Cobham.id) (invertsOnRange_condFlipMap id)
+
+/-! ### NG8 (a). Relativization for Cobham's class -/
+
+/-- `P` is closed under the closure rules of Cobham's class and contains the added base piece `O`. -/
+def WorldClosedWith (O : Word → Word) (P : (Word → Word) → Prop) : Prop :=
+  (∃ W : WorldClosed, W.P = P) ∧ P O
+
+/-- **Closure-only arguments are useless** (a tautological record; the name is kept). If for every
+added base piece `O` the property `Φ O` is closed under the closure rules of Cobham's class and contains `O`, then
+not every `Φ O` excludes the SAT indicator: take `O` to be the SAT indicator. The proof is the
+instantiation `O := satIndicator` of `hΦ`; the closure part of `WorldClosedWith` is not used,
+and nothing here is a relativization theorem (no oracle P vs NP statement is involved).
+
+Records: a candidate invariant whose definition is uniform in an arbitrary extra base piece
+cannot exclude that piece when it is the SAT indicator. -/
+theorem no_oracleUniform_invariant (Φ : (Word → Word) → (Word → Word) → Prop)
+    (hΦ : ∀ O, WorldClosedWith O (Φ O)) : ¬ ∀ O, ¬ Φ O satIndicator :=
+  fun h => h satIndicator (hΦ satIndicator).2
+
+/-- No closed invariant is closed with the SAT indicator as an added piece. -/
+theorem WorldInvariant.not_closedWith_sat (I : WorldInvariant) :
+    ¬ WorldClosedWith satIndicator I.P :=
+  fun h => I.sat_fails h.2
+
+/-- The hypothesis of `no_oracleUniform_invariant` is satisfiable: the trivial property. -/
+example : ∀ O, WorldClosedWith O (fun _ => True) := fun _ =>
+  ⟨⟨{ P := fun _ => True, base_id := trivial, base_nil := trivial, base_cons := fun _ => trivial,
+      base_fst := trivial, base_snd := trivial, base_smash := trivial,
+      comp := fun _ _ => trivial, pair := fun _ _ => trivial,
+      lrn := fun _ _ _ _ _ => trivial }, rfl⟩, trivial⟩
+
+/-- Cobham's class with one added base function `O` (the relativized class). -/
+inductive CobhamWith (O : Word → Word) : (Word → Word) → Prop
+  | oracle : CobhamWith O O
+  | id : CobhamWith O fun x => x
+  | nil : CobhamWith O fun _ => []
+  | cons (b : Bool) : CobhamWith O fun x => b :: x
+  | fst : CobhamWith O pairFst
+  | snd : CobhamWith O pairSnd
+  | smash : CobhamWith O smash
+  | comp {f g : Word → Word} : CobhamWith O f → CobhamWith O g → CobhamWith O fun x => f (g x)
+  | pair {f g : Word → Word} : CobhamWith O f → CobhamWith O g →
+      CobhamWith O fun x => pairWords (f x) (g x)
+  | lrn {g h₀ h₁ k : Word → Word} : CobhamWith O g → CobhamWith O h₀ → CobhamWith O h₁ →
+      CobhamWith O k → (∀ x y, (recNotation g h₀ h₁ y x).length ≤ (k (pairWords x y)).length) →
+      CobhamWith O fun w => recNotation g h₀ h₁ (pairSnd w) (pairFst w)
+
+/-- A property closed with the added piece `O` holds on the whole relativized class. -/
+theorem WorldClosedWith.sub {O : Word → Word} {P : (Word → Word) → Prop}
+    (hP : WorldClosedWith O P) {f : Word → Word} (hf : CobhamWith O f) : P f := by
+  obtain ⟨⟨W, rfl⟩, hO⟩ := hP
+  induction hf with
+  | oracle => exact hO
+  | id => exact W.base_id
+  | nil => exact W.base_nil
+  | cons b => exact W.base_cons b
+  | fst => exact W.base_fst
+  | snd => exact W.base_snd
+  | smash => exact W.base_smash
+  | comp _ _ hf hg => exact W.comp hf hg
+  | pair _ _ hf hg => exact W.pair hf hg
+  | lrn _ _ _ _ hb hg hh₀ hh₁ hk => exact W.lrn hg hh₀ hh₁ hk hb
+
+/-- **Relativized form.** A closure argument that works with the SAT indicator as an added piece
+puts every function of the SAT-relativized class into the property. -/
+theorem WorldClosedWith.sat_sub {P : (Word → Word) → Prop} (hP : WorldClosedWith satIndicator P)
+    {f : Word → Word} (hf : CobhamWith satIndicator f) : P f :=
+  hP.sub hf
+
+/-! ### NG6. The recursion field reduces to one function -/
+
+/-- The closure pattern of Cobham's class without the recursion field. -/
+structure CompPairClosed (P : (Word → Word) → Prop) : Prop where
+  base_id : P fun x => x
+  base_nil : P fun _ => []
+  base_cons (b : Bool) : P fun x => b :: x
+  base_fst : P pairFst
+  base_snd : P pairSnd
+  base_smash : P smash
+  comp {f g : Word → Word} : P f → P g → P fun x => f (g x)
+  pair {f g : Word → Word} : P f → P g → P fun x => pairWords (f x) (g x)
+
+namespace CompPairClosed
+
+variable {P : (Word → Word) → Prop}
+
+theorem congr (_hP : CompPairClosed P) {f g : Word → Word} (hf : P f) (h : ∀ x, f x = g x) : P g :=
+  (funext h : f = g) ▸ hf
+
+theorem const (hP : CompPairClosed P) : ∀ c : Word, P fun _ => c
+  | [] => hP.base_nil
+  | b :: c => hP.comp (hP.base_cons b) (hP.const c)
+
+theorem pw (hP : CompPairClosed P) : ∀ e, P (pw e)
+  | 0 => hP.const [true]
+  | e + 1 => hP.congr (hP.comp hP.base_smash (hP.pair (hP.pw e) (hP.base_cons true))) fun _ => rfl
+
+end CompPairClosed
+
+/-- A clock built without recursion: `smash ⟨pw e x, 1^a⟩`, of length `(|x| + 1)^e · a`. -/
+def lrnFreeClock (a e : ℕ) (x : Word) : Word :=
+  smash (pairWords (pw e x) (List.replicate a true))
+
+theorem length_lrnFreeClock (a e : ℕ) (x : Word) :
+    (lrnFreeClock a e x).length = (x.length + 1) ^ e * a := by
+  simp [lrnFreeClock, smash, length_pw]
+
+theorem powerBound_le_length_lrnFreeClock (a e : ℕ) (x : Word) :
+    powerBound a e x.length ≤ (lrnFreeClock a e x).length := by
+  rw [length_lrnFreeClock, powerBound_eq, mul_comm]
+
+theorem CompPairClosed.lrnFreeClock {P : (Word → Word) → Prop} (hP : CompPairClosed P)
+    (a e : ℕ) : P (CobhamFP.lrnFreeClock a e) :=
+  hP.congr (hP.comp hP.base_smash (hP.pair (hP.pw e) (hP.const _))) fun _ => rfl
+
+/-- **Normal form with a recursion-free clock.** -/
+theorem normalForm_lrnFree {f : Word → Word} (hf : Cobham f) :
+    ∃ (c : Word) (a e : ℕ), ∀ x,
+      f x = univOut (pairWords c (pairWords x (lrnFreeClock a e x))) := by
+  obtain ⟨t, rfl⟩ := exists_wterm_of_cobham hf
+  obtain ⟨a, e, h⟩ := WTerm.exists_stepCost_le_powerBound t
+  refine ⟨t.encode, a, e, fun x => ?_⟩
+  simp only [univOut]
+  rw [universalSteps_encode t x _ ((h x).trans (powerBound_le_length_lrnFreeClock a e x))]
+  rfl
+
+/-- **NG6.** A property with the base, composition and pairing fields that holds at the universal
+reader `univOut` holds on the whole class. All recursion of Cobham's class sits in `univOut`.
+
+Kills (diagnostic): any candidate closed under composition and pairing must say why it holds at
+the one explicit function `univOut` and fails at SAT; its recursion field adds nothing else. -/
+theorem CompPairClosed.cobham_sub {P : (Word → Word) → Prop} (hP : CompPairClosed P)
+    (hU : P univOut) {f : Word → Word} (hf : Cobham f) : P f := by
+  obtain ⟨c, a, e, h⟩ := normalForm_lrnFree hf
+  exact hP.congr (hP.comp hU (hP.pair (hP.const c) (hP.pair hP.base_id (hP.lrnFreeClock a e))))
+    fun x => (h x).symm
+
+theorem WorldClosed.compPairClosed (W : WorldClosed) : CompPairClosed W.P where
+  base_id := W.base_id
+  base_nil := W.base_nil
+  base_cons := W.base_cons
+  base_fst := W.base_fst
+  base_snd := W.base_snd
+  base_smash := W.base_smash
+  comp := W.comp
+  pair := W.pair
+
+/-- **NG6, reformulation of `¬ PEqNP`.** A closed invariant exists iff some property closed under
+the base, composition and pairing fields holds at `univOut` and fails at SAT. -/
+theorem nonempty_worldInvariant_iff_universal : Nonempty WorldInvariant ↔
+    ∃ P : (Word → Word) → Prop, CompPairClosed P ∧ P univOut ∧ ¬ P satIndicator := by
+  refine ⟨fun ⟨I⟩ => ⟨I.P, I.toWorldClosed.compPairClosed, cobham_sub_invariant I cobham_univOut,
+    I.sat_fails⟩, fun ⟨P, hP, hU, hS⟩ => ?_⟩
+  exact not_pEqNP_iff_nonempty_worldInvariant.1 fun h =>
+    hS (hP.cobham_sub hU (pEqNP_iff_cobham_sat.1 h))
+
+/-! ### NG5. Stage collapse -/
+
+/-- `LrnStage k f`: `f` has a Cobham derivation with recursion nested at most `k` deep
+(composition and pairing do not count). -/
+inductive LrnStage : ℕ → (Word → Word) → Prop
+  | id (k : ℕ) : LrnStage k fun x => x
+  | nil (k : ℕ) : LrnStage k fun _ => []
+  | cons (k : ℕ) (b : Bool) : LrnStage k fun x => b :: x
+  | fst (k : ℕ) : LrnStage k pairFst
+  | snd (k : ℕ) : LrnStage k pairSnd
+  | smash (k : ℕ) : LrnStage k smash
+  | comp {k : ℕ} {f g : Word → Word} : LrnStage k f → LrnStage k g → LrnStage k fun x => f (g x)
+  | pair {k : ℕ} {f g : Word → Word} : LrnStage k f → LrnStage k g →
+      LrnStage k fun x => pairWords (f x) (g x)
+  | lrn {k : ℕ} {g h₀ h₁ b : Word → Word} : LrnStage k g → LrnStage k h₀ →
+      LrnStage k h₁ → LrnStage k b →
+      (∀ x y, (recNotation g h₀ h₁ y x).length ≤ (b (pairWords x y)).length) →
+      LrnStage (k + 1) fun w => recNotation g h₀ h₁ (pairSnd w) (pairFst w)
+
+theorem LrnStage.succ {k : ℕ} {f : Word → Word} (h : LrnStage k f) : LrnStage (k + 1) f := by
+  induction h with
+  | id => exact .id _
+  | nil => exact .nil _
+  | cons _ b => exact .cons _ b
+  | fst => exact .fst _
+  | snd => exact .snd _
+  | smash => exact .smash _
+  | comp _ _ hf hg => exact .comp hf hg
+  | pair _ _ hf hg => exact .pair hf hg
+  | lrn _ _ _ _ hb hg hh₀ hh₁ hk => exact .lrn hg hh₀ hh₁ hk hb
+
+theorem LrnStage.mono {k m : ℕ} {f : Word → Word} (h : LrnStage k f) (hkm : k ≤ m) :
+    LrnStage m f := by
+  induction hkm with
+  | refl => exact h
+  | step _ ih => exact ih.succ
+
+theorem LrnStage.cobham {k : ℕ} {f : Word → Word} (h : LrnStage k f) : Cobham f := by
+  induction h with
+  | id => exact .id
+  | nil => exact .nil
+  | cons _ b => exact .cons b
+  | fst => exact .fst
+  | snd => exact .snd
+  | smash => exact .smash
+  | comp _ _ hf hg => exact .comp hf hg
+  | pair _ _ hf hg => exact .pair hf hg
+  | lrn _ _ _ _ hb hg hh₀ hh₁ hk => exact .lrn hg hh₀ hh₁ hk hb
+
+theorem cobham_iff_exists_lrnStage {f : Word → Word} : Cobham f ↔ ∃ k, LrnStage k f := by
+  refine ⟨fun hf => ?_, fun ⟨_, h⟩ => h.cobham⟩
+  induction hf with
+  | id => exact ⟨0, .id 0⟩
+  | nil => exact ⟨0, .nil 0⟩
+  | cons b => exact ⟨0, .cons 0 b⟩
+  | fst => exact ⟨0, .fst 0⟩
+  | snd => exact ⟨0, .snd 0⟩
+  | smash => exact ⟨0, .smash 0⟩
+  | comp _ _ hf hg =>
+    obtain ⟨a, ha⟩ := hf
+    obtain ⟨b, hb⟩ := hg
+    exact ⟨max a b, .comp (ha.mono (le_max_left _ _)) (hb.mono (le_max_right _ _))⟩
+  | pair _ _ hf hg =>
+    obtain ⟨a, ha⟩ := hf
+    obtain ⟨b, hb⟩ := hg
+    exact ⟨max a b, .pair (ha.mono (le_max_left _ _)) (hb.mono (le_max_right _ _))⟩
+  | lrn _ _ _ _ hb hg hh₀ hh₁ hk =>
+    obtain ⟨a, ha⟩ := hg
+    obtain ⟨b, hb'⟩ := hh₀
+    obtain ⟨c, hc⟩ := hh₁
+    obtain ⟨d, hd⟩ := hk
+    let m := max (max a b) (max c d)
+    exact ⟨m + 1, .lrn (ha.mono (by omega)) (hb'.mono (by omega)) (hc.mono (by omega))
+      (hd.mono (by omega)) hb⟩
+
+theorem compPairClosed_lrnStage (k : ℕ) : CompPairClosed (LrnStage k) where
+  base_id := .id k
+  base_nil := .nil k
+  base_cons := .cons k
+  base_fst := .fst k
+  base_snd := .snd k
+  base_smash := .smash k
+  comp := .comp
+  pair := .pair
+
+/-- **NG5, stage collapse.** One recursion-nesting level `K` (that of `univOut`) contains the whole
+class.
+
+Kills: every recursion-stage lift "SAT is not at stage `k` ⇒ SAT is not at stage `k + 1`": above
+`K` it is trivially true, so its content sits at finitely many levels. -/
+theorem lrnStage_collapse : ∃ K, ∀ f : Word → Word, Cobham f → LrnStage K f := by
+  obtain ⟨K, hK⟩ := cobham_iff_exists_lrnStage.1 cobham_univOut
+  exact ⟨K, fun _ hf => (compPairClosed_lrnStage K).cobham_sub hK hf⟩
+
+/-- Above the collapse level, membership in a recursion stage is membership in Cobham's class. -/
+theorem exists_lrnStage_iff_cobham :
+    ∃ K, ∀ k, K ≤ k → ∀ f : Word → Word, LrnStage k f ↔ Cobham f := by
+  obtain ⟨K, hK⟩ := lrnStage_collapse
+  exact ⟨K, fun k hk f => ⟨LrnStage.cobham, fun hf => (hK f hf).mono hk⟩⟩
+
+/-- **The derivation-depth layers are finite.** `CobhamDepth k` counts every constructor, so it is
+an enumeration of Cobham's class by finite layers; for each fixed `k`, `¬ CobhamDepth k satIndicator`
+is a statement about finitely many functions, and all the content of a depth-lift argument is its
+uniformity in `k`. -/
+theorem cobhamDepth_finite (k : ℕ) : {f | CobhamDepth k f}.Finite := by
+  induction k with
+  | zero =>
+    refine (Set.toFinite ({fun x => x, fun _ => [], fun x => true :: x, fun x => false :: x,
+      pairFst, pairSnd, smash} : Set (Word → Word))).subset ?_
+    intro f hf
+    cases hf with
+    | id => simp
+    | nil => simp
+    | cons _ b => cases b <;> simp
+    | fst => simp
+    | snd => simp
+    | smash => simp
+  | succ k ih =>
+    set S := {f | CobhamDepth k f}
+    refine (((ih.union (ih.image2 (fun f g : Word → Word => fun x => f (g x)) ih)).union
+      (ih.image2 (fun f g : Word → Word => fun x => pairWords (f x) (g x)) ih)).union
+      ((ih.prod (ih.prod ih)).image fun p => lrnFun p.1 p.2.1 p.2.2)).subset ?_
+    intro f hf
+    cases hf with
+    | id => exact Or.inl (Or.inl (Or.inl (.id k)))
+    | nil => exact Or.inl (Or.inl (Or.inl (.nil k)))
+    | cons _ b => exact Or.inl (Or.inl (Or.inl (.cons k b)))
+    | fst => exact Or.inl (Or.inl (Or.inl (.fst k)))
+    | snd => exact Or.inl (Or.inl (Or.inl (.snd k)))
+    | smash => exact Or.inl (Or.inl (Or.inl (.smash k)))
+    | comp hf hg => exact Or.inl (Or.inl (Or.inr ⟨_, hf, _, hg, rfl⟩))
+    | pair hf hg => exact Or.inl (Or.inr ⟨_, hf, _, hg, rfl⟩)
+    | lrn hg h₀ h₁ _ _ => exact Or.inr ⟨(_, _, _), ⟨hg, h₀, h₁⟩, rfl⟩
+
+end
+
+end PNP.Machine.CobhamFP
+end
+
+/-! ## Source file `CobhamLean/Vendor/NaturalProofs/Defs.lean` (module `CobhamLean.Vendor.NaturalProofs.Defs`). -/
+
+/-
+SPDX-License-Identifier: CC0-1.0
+Dedicated to the public domain under CC0 1.0 Universal; see LICENSE.
+Copied from zzyzek/NaturalProof-Lean, commit 8c1df29730a2f34d3513b693a5bac5d33abe1520,
+file NaturalProofs/Defs.lean, released under CC0 1.0 Universal; see
+licenses/LICENSE-NaturalProof-Lean-CC0. Changes: import paths renamed from
+`NaturalProofs.*` to `CobhamLean.Vendor.NaturalProofs.*`.
+-/
+
+
+section
+@[expose] public section
+
+/-!
+# Definitions of the statement
+
+Every definition that the statement of `NaturalProofs.natural_proofs_barrier` uses, in one
+module: Boolean circuits (`Wire` to `Circuit.eval`), natural and useful properties of Boolean
+functions (`Property` to `UsefulAgainstPPoly`), and pseudorandom generators (`GenInPPoly`,
+`HardnessAtLeast`). The other files prove things about them. The Palomar Challenge
+(`Challenge.lean`) is a verbatim copy of this module followed by the statement.
+
+The definitions follow A. A. Razborov and S. Rudich, *Natural proofs*, J. Comput. System Sci.
+55 (1997), 24–35, Sections 2 and 4.
+-/
+
+namespace NaturalProofs
+
+/-! ### Boolean circuits -/
+
+/-- A wire of a circuit with inputs indexed by `α`: an input variable, a constant, or the output
+of gate number `i` (gates are numbered from `0` in the order they are listed). -/
+inductive Wire (α : Type) where
+  | input (a : α)
+  | const (b : Bool)
+  | gate (i : ℕ)
+
+/-- A gate with fan-in at most two over the basis `{¬, ∧, ∨}`. -/
+inductive Gate (α : Type) where
+  | not (w : Wire α)
+  | and (w₁ w₂ : Wire α)
+  | or (w₁ w₂ : Wire α)
+
+/-- The value of a wire, given the input `x` and the values `vals` of the gates computed so far.
+A wire that names a gate not yet computed reads `false`, so every list of gates is a circuit:
+such a wire behaves as the constant `false`. -/
+def Wire.eval {α : Type} (x : α → Bool) (vals : List Bool) : Wire α → Bool
+  | .input a => x a
+  | .const b => b
+  | .gate i => vals.getD i false
+
+/-- The value of a gate, given the input `x` and the values `vals` of the earlier gates. -/
+def Gate.eval {α : Type} (x : α → Bool) (vals : List Bool) : Gate α → Bool
+  | .not w => !(w.eval x vals)
+  | .and w₁ w₂ => w₁.eval x vals && w₂.eval x vals
+  | .or w₁ w₂ => w₁.eval x vals || w₂.eval x vals
+
+/-- The values of all gates of a list, computed in order: gate `i` sees the values of gates
+`0, …, i - 1`. -/
+def evalGates {α : Type} (x : α → Bool) (gs : List (Gate α)) : List Bool :=
+  gs.foldl (fun vals g => vals ++ [g.eval x vals]) []
+
+/-- A single-output Boolean circuit with inputs indexed by `α`: a list of gates and an output
+wire. -/
+structure Circuit (α : Type) where
+  gates : List (Gate α)
+  output : Wire α
+
+/-- The size of a circuit is its number of gates. -/
+def Circuit.size {α : Type} (C : Circuit α) : ℕ := C.gates.length
+
+/-- The Boolean function computed by a circuit. -/
+def Circuit.eval {α : Type} (C : Circuit α) (x : α → Bool) : Bool :=
+  C.output.eval x (evalGates x C.gates)
+
+/-! ### Natural properties -/
+
+/-- Boolean functions of `n` variables. A function is its own truth table: a circuit whose
+inputs are indexed by `Fin n → Bool` reads a truth table of `2 ^ n` bits. -/
+abbrev BoolFn (n : ℕ) := (Fin n → Bool) → Bool
+
+/-- A combinatorial property of Boolean functions: a set `C n` of functions for each `n`. -/
+abbrev Property := (n : ℕ) → Set (BoolFn n)
+
+/-- `P/poly`-constructivity: membership `f ∈ C n` is computed from the truth table of `f` by a
+circuit of size `2 ^ O(n)`, polynomial in the truth table length `2 ^ n`. -/
+def Constructive (C : Property) : Prop :=
+  ∃ c n₀ : ℕ, ∀ n ≥ n₀, ∃ D : Circuit (Fin n → Bool),
+    D.size ≤ 2 ^ (c * n) ∧ ∀ f : BoolFn n, D.eval f = true ↔ f ∈ C n
+
+open Classical in
+/-- Largeness: `C n` contains at least a `2 ^ (-O(n))` fraction of all `2 ^ (2 ^ n)` Boolean
+functions of `n` variables. -/
+def Large (C : Property) : Prop :=
+  ∃ c n₀ : ℕ, ∀ n ≥ n₀,
+    2 ^ (2 ^ n) ≤ (Finset.univ.filter (fun f : BoolFn n => f ∈ C n)).card * 2 ^ (c * n)
+
+/-- A `P/poly`-natural property: `C` contains a property `C'` that is constructive and large. -/
+def IsNatural (C : Property) : Prop :=
+  ∃ C' : Property, (∀ n, C' n ⊆ C n) ∧ Constructive C' ∧ Large C'
+
+/-- Usefulness against `P/poly`: functions in `C` have super-polynomial circuit size. For every
+`d`, for all large `n`, every circuit computing a function in `C n` has more than `n ^ d`
+gates. -/
+def UsefulAgainstPPoly (C : Property) : Prop :=
+  ∀ d : ℕ, ∃ N : ℕ, ∀ n ≥ N, ∀ f ∈ C n, ∀ D : Circuit (Fin n), D.eval = f → n ^ d < D.size
+
+/-! ### Pseudorandom generators -/
+
+/-- A generator `G k : {0,1}^k → {0,1}^(2k)` in `P/poly`: every output bit of `G k` is computed
+by a circuit of size polynomial in `k`. -/
+def GenInPPoly (G : (k : ℕ) → (Fin k → Bool) → Fin (2 * k) → Bool) : Prop :=
+  ∃ c : ℕ, ∀ k (j : Fin (2 * k)), ∃ D : Circuit (Fin k),
+    D.size ≤ k ^ c + c ∧ ∀ x, D.eval x = G k x j
+
+/-- The hardness of `G k` is at least `T`. The hardness is the least `S` such that some circuit
+`D` of size at most `S` distinguishes the output of `G k` on a uniformly random seed from a
+uniformly random string of `2k` bits with advantage at least `1 / S`. -/
+def HardnessAtLeast (G : (k : ℕ) → (Fin k → Bool) → Fin (2 * k) → Bool) (k : ℕ) (T : ℝ) :
+    Prop :=
+  ∀ (S : ℕ) (D : Circuit (Fin (2 * k))), 0 < S → D.size ≤ S →
+    (1 : ℝ) / S ≤
+      |((Finset.univ.filter (fun x : Fin k → Bool => D.eval (G k x) = true)).card : ℝ) / 2 ^ k -
+        ((Finset.univ.filter (fun y : Fin (2 * k) → Bool => D.eval y = true)).card : ℝ) /
+          2 ^ (2 * k)| →
+    T ≤ S
+
+end NaturalProofs
+end
+end
+
+/-! ## Source file `CobhamLean/Vendor/NaturalProofs/Circuits.lean` (module `CobhamLean.Vendor.NaturalProofs.Circuits`). -/
+
+/-
+SPDX-License-Identifier: CC0-1.0
+Dedicated to the public domain under CC0 1.0 Universal; see LICENSE.
+Copied from zzyzek/NaturalProof-Lean, commit 8c1df29730a2f34d3513b693a5bac5d33abe1520,
+file NaturalProofs/Circuits.lean, released under CC0 1.0 Universal; see
+licenses/LICENSE-NaturalProof-Lean-CC0. Changes: import paths renamed from
+`NaturalProofs.*` to `CobhamLean.Vendor.NaturalProofs.*`.
+-/
+
+
+section
+@[expose] public section
+
+/-!
+# Circuit constructions
+
+Multi-output circuits (`MCircuit`) and the operations the proof uses to build circuits: placing
+one circuit after another (`extend`, `comp`), running circuits side by side (`par`), renaming
+inputs and outputs (`mapIn`, `mapOut`), and circuits without gates (`wires`). Each operation
+comes with its value and its size.
+
+All operations rest on one fact (`evalFrom_rw`): appending a renumbered copy of a gate list after
+gates whose values are `acc` computes `acc` followed by the values of the original list.
+-/
+
+namespace NaturalProofs
+
+variable {α β γ δ : Type}
+
+/-- The gate values of `gs` computed after gates whose values are `acc`. -/
+def evalFrom (x : α → Bool) (acc : List Bool) (gs : List (Gate α)) : List Bool :=
+  gs.foldl (fun vals g => vals ++ [g.eval x vals]) acc
+
+theorem evalGates_eq (x : α → Bool) (gs : List (Gate α)) :
+    evalGates x gs = evalFrom x [] gs := rfl
+
+theorem evalFrom_append (x : α → Bool) (acc : List Bool) (gs₁ gs₂ : List (Gate α)) :
+    evalFrom x acc (gs₁ ++ gs₂) = evalFrom x (evalFrom x acc gs₁) gs₂ := by
+  simp [evalFrom, List.foldl_append]
+
+theorem length_evalFrom (x : α → Bool) (acc : List Bool) (gs : List (Gate α)) :
+    (evalFrom x acc gs).length = acc.length + gs.length := by
+  induction gs generalizing acc with
+  | nil => simp [evalFrom]
+  | cons g gs ih =>
+    simp only [evalFrom, List.foldl_cons] at ih ⊢
+    rw [ih]
+    simp
+    omega
+
+theorem length_evalGates (x : α → Bool) (gs : List (Gate α)) :
+    (evalGates x gs).length = gs.length := by
+  simp [evalGates_eq, length_evalFrom]
+
+/-! ### Renumbering wires -/
+
+/-- Renumber a wire: inputs become the wires `σ a`, gate `i` becomes gate `i + off`. -/
+def Wire.rw (off : ℕ) (σ : α → Wire β) : Wire α → Wire β
+  | .input a => σ a
+  | .const b => .const b
+  | .gate i => .gate (i + off)
+
+/-- Renumber the wires of a gate. -/
+def Gate.rw (off : ℕ) (σ : α → Wire β) : Gate α → Gate β
+  | .not w => .not (w.rw off σ)
+  | .and w₁ w₂ => .and (w₁.rw off σ) (w₂.rw off σ)
+  | .or w₁ w₂ => .or (w₁.rw off σ) (w₂.rw off σ)
+
+/-- A wire is local to the first `n` gates if it names none of the later gates. -/
+def Wire.Local (n : ℕ) : Wire β → Prop
+  | .gate j => j < n
+  | _ => True
+
+/-- Replace a wire that names a gate beyond the first `n` by the constant `false`, which is the
+value it reads after `n` gates. -/
+def Wire.san (n : ℕ) : Wire β → Wire β
+  | .gate j => if j < n then .gate j else .const false
+  | w => w
+
+theorem Wire.local_san (n : ℕ) (w : Wire β) : (w.san n).Local n := by
+  cases w with
+  | gate j => by_cases h : j < n <;> simp [Wire.san, Wire.Local, h]
+  | _ => simp [Wire.san, Wire.Local]
+
+theorem Wire.eval_san (x : β → Bool) (acc : List Bool) (w : Wire β) :
+    (w.san acc.length).eval x acc = w.eval x acc := by
+  cases w with
+  | gate j =>
+    by_cases h : j < acc.length
+    · simp [Wire.san, h]
+    · simp [Wire.san, h, Wire.eval]
+  | _ => simp [Wire.san]
+
+theorem Wire.eval_local (x : β → Bool) (acc W : List Bool) (w : Wire β)
+    (h : w.Local acc.length) : w.eval x (acc ++ W) = w.eval x acc := by
+  cases w with
+  | gate j =>
+    show (acc ++ W).getD j false = acc.getD j false
+    exact List.getD_append _ _ _ _ h
+  | _ => simp [Wire.eval]
+
+theorem Wire.eval_rw (x : β → Bool) (acc W : List Bool) (σ : α → Wire β)
+    (hσ : ∀ a, (σ a).Local acc.length) (w : Wire α) :
+    (w.rw acc.length σ).eval x (acc ++ W) = w.eval (fun a => (σ a).eval x acc) W := by
+  cases w with
+  | input a =>
+    simp only [Wire.rw]
+    exact Wire.eval_local _ _ _ _ (hσ a)
+  | const b => simp [Wire.rw, Wire.eval]
+  | gate i =>
+    simp only [Wire.rw, Wire.eval]
+    rw [List.getD_append_right _ _ _ _ (by omega)]
+    simp
+
+theorem Gate.eval_rw (x : β → Bool) (acc W : List Bool) (σ : α → Wire β)
+    (hσ : ∀ a, (σ a).Local acc.length) (g : Gate α) :
+    (g.rw acc.length σ).eval x (acc ++ W) = g.eval (fun a => (σ a).eval x acc) W := by
+  cases g <;> simp [Gate.rw, Gate.eval, Wire.eval_rw x acc W σ hσ]
+
+theorem evalFrom_rw (x : β → Bool) (acc W : List Bool) (σ : α → Wire β)
+    (hσ : ∀ a, (σ a).Local acc.length) (gs : List (Gate α)) :
+    evalFrom x (acc ++ W) (gs.map (Gate.rw acc.length σ)) =
+      acc ++ evalFrom (fun a => (σ a).eval x acc) W gs := by
+  induction gs generalizing W with
+  | nil => simp [evalFrom]
+  | cons g gs ih =>
+    simp only [List.map_cons, evalFrom, List.foldl_cons] at ih ⊢
+    rw [Gate.eval_rw x acc W σ hσ, List.append_assoc, ih]
+
+/-! ### Multi-output circuits -/
+
+/-- A Boolean circuit with inputs indexed by `α` and outputs indexed by `γ`. -/
+structure MCircuit (α γ : Type) where
+  gates : List (Gate α)
+  out : γ → Wire α
+
+namespace MCircuit
+
+/-- The number of gates. -/
+def size (C : MCircuit α γ) : ℕ := C.gates.length
+
+/-- The value of output `c` on input `x`. -/
+def eval (C : MCircuit α γ) (x : α → Bool) (c : γ) : Bool :=
+  (C.out c).eval x (evalGates x C.gates)
+
+/-- The single-output circuit of output `c`. -/
+def toCircuit (C : MCircuit α γ) (c : γ) : Circuit α := ⟨C.gates, C.out c⟩
+
+theorem toCircuit_eval (C : MCircuit α γ) (c : γ) (x : α → Bool) :
+    (C.toCircuit c).eval x = C.eval x c := rfl
+
+theorem toCircuit_size (C : MCircuit α γ) (c : γ) : (C.toCircuit c).size = C.size := rfl
+
+/-- A single-output circuit as a circuit with one output. -/
+def ofCircuit (C : Circuit α) : MCircuit α Unit := ⟨C.gates, fun _ => C.output⟩
+
+theorem ofCircuit_eval (C : Circuit α) (x : α → Bool) (u : Unit) :
+    (ofCircuit C).eval x u = C.eval x := rfl
+
+theorem ofCircuit_size (C : Circuit α) : (ofCircuit C).size = C.size := rfl
+
+/-- A circuit without gates whose outputs are the wires `w`: inputs and constants. -/
+def wires (w : γ → Wire α) : MCircuit α γ := ⟨[], w⟩
+
+theorem wires_eval (w : γ → Wire α) (x : α → Bool) (c : γ) :
+    (wires w).eval x c = (w c).eval x [] := rfl
+
+theorem wires_size (w : γ → Wire α) : (wires w).size = 0 := rfl
+
+/-- A circuit with the single gate `g`. -/
+def gate1 (g : Gate α) : MCircuit α Unit := ⟨[g], fun _ => .gate 0⟩
+
+theorem gate1_eval (g : Gate α) (x : α → Bool) (u : Unit) :
+    (gate1 g).eval x u = g.eval x [] := by
+  simp [gate1, eval, evalGates, Wire.eval]
+
+theorem gate1_size (g : Gate α) : (gate1 g).size = 1 := rfl
+
+/-- Rename the outputs: output `c'` of the new circuit is output `g c'` of `C`. -/
+def mapOut (g : δ → γ) (C : MCircuit α γ) : MCircuit α δ := ⟨C.gates, C.out ∘ g⟩
+
+theorem mapOut_eval (g : δ → γ) (C : MCircuit α γ) (x : α → Bool) (c : δ) :
+    (C.mapOut g).eval x c = C.eval x (g c) := rfl
+
+theorem mapOut_size (g : δ → γ) (C : MCircuit α γ) : (C.mapOut g).size = C.size := rfl
+
+/-- Rename the inputs: input `a` of `C` reads input `f a` of the new circuit. -/
+def mapIn (f : α → β) (C : MCircuit α γ) : MCircuit β γ :=
+  ⟨C.gates.map (Gate.rw 0 (fun a => .input (f a))), fun c => (C.out c).rw 0 (fun a => .input (f a))⟩
+
+theorem mapIn_eval (f : α → β) (C : MCircuit α γ) (x : β → Bool) (c : γ) :
+    (C.mapIn f).eval x c = C.eval (x ∘ f) c := by
+  have hσ : ∀ a, (Wire.input (f a) : Wire β).Local ([] : List Bool).length :=
+    fun _ => trivial
+  have h := evalFrom_rw x [] [] (fun a => .input (f a)) hσ C.gates
+  simp only [List.nil_append, List.length_nil] at h
+  simp only [eval, mapIn, evalGates_eq]
+  rw [h]
+  have := Wire.eval_rw x [] (evalFrom (fun a => (Wire.input (f a) : Wire β).eval x []) [] C.gates)
+    (fun a => .input (f a)) hσ (C.out c)
+  simp only [List.nil_append, List.length_nil] at this
+  rw [this]
+  rfl
+
+theorem mapIn_size (f : α → β) (C : MCircuit α γ) : (C.mapIn f).size = C.size := by
+  simp [mapIn, size]
+
+/-- The input renaming used by `extend`: `C` reads the inputs of `E` and the outputs of `E`. -/
+def extendσ (E : MCircuit β α) : β ⊕ α → Wire β :=
+  Sum.elim Wire.input (fun a => (E.out a).san E.gates.length)
+
+/-- Place `C` after `E`. The inputs of `C` are the inputs of `E` (`Sum.inl`) and the outputs of
+`E` (`Sum.inr`). The outputs are those of `E` (`Sum.inl`) and those of `C` (`Sum.inr`). -/
+def extend (E : MCircuit β α) (C : MCircuit (β ⊕ α) γ) : MCircuit β (α ⊕ γ) where
+  gates := E.gates ++ C.gates.map (Gate.rw E.gates.length (extendσ E))
+  out := Sum.elim (fun a => (E.out a).san E.gates.length)
+    (fun c => (C.out c).rw E.gates.length (extendσ E))
+
+theorem extend_size (E : MCircuit β α) (C : MCircuit (β ⊕ α) γ) :
+    (extend E C).size = E.size + C.size := by
+  simp [extend, size]
+
+theorem extend_eval (E : MCircuit β α) (C : MCircuit (β ⊕ α) γ) (x : β → Bool) :
+    (extend E C).eval x =
+      Sum.elim (E.eval x) (C.eval (Sum.elim x (E.eval x))) := by
+  set V := evalGates x E.gates with hV
+  have hlen : V.length = E.gates.length := length_evalGates x E.gates
+  have hσ : ∀ s, (extendσ E s).Local V.length := by
+    intro s
+    cases s with
+    | inl b => trivial
+    | inr a => rw [hlen]; exact Wire.local_san _ _
+  have hx : (fun s => (extendσ E s).eval x V) = Sum.elim x (E.eval x) := by
+    funext s
+    cases s with
+    | inl b => rfl
+    | inr a =>
+      simp only [extendσ, Sum.elim_inr]
+      rw [← hlen, Wire.eval_san]
+      rfl
+  have hgates : evalGates x (extend E C).gates = V ++ evalGates (Sum.elim x (E.eval x)) C.gates := by
+    have key := evalFrom_rw x V [] _ hσ C.gates
+    simp only [List.append_nil] at key
+    simp only [extend, evalGates_eq, evalFrom_append]
+    rw [← evalGates_eq, ← hV, ← hlen, key, hx]
+  funext s
+  cases s with
+  | inl a =>
+    simp only [eval, hgates, Sum.elim_inl]
+    simp only [extend, Sum.elim_inl]
+    rw [← hlen, Wire.eval_local _ _ _ _ (Wire.local_san _ _), Wire.eval_san]
+  | inr c =>
+    simp only [eval, hgates, Sum.elim_inr]
+    simp only [extend, Sum.elim_inr]
+    rw [← hlen, Wire.eval_rw x V _ _ hσ, hx]
+
+/-- Composition: `C` reads the outputs of `E`. -/
+def comp (C : MCircuit α γ) (E : MCircuit β α) : MCircuit β γ :=
+  (extend E (C.mapIn Sum.inr)).mapOut Sum.inr
+
+theorem comp_eval (C : MCircuit α γ) (E : MCircuit β α) (x : β → Bool) (c : γ) :
+    (C.comp E).eval x c = C.eval (E.eval x) c := by
+  simp only [comp, mapOut_eval, extend_eval, Sum.elim_inr, mapIn_eval]
+  rfl
+
+theorem comp_size (C : MCircuit α γ) (E : MCircuit β α) :
+    (C.comp E).size = E.size + C.size := by
+  simp [comp, mapOut_size, extend_size, mapIn_size]
+
+/-- Single-output circuits `E a`, one for each `a` in the list `l`, side by side. Output `a` is
+the output of `E a` (and `false` for `a` not in `l`). -/
+def par [DecidableEq α] (E : α → MCircuit β Unit) : List α → MCircuit β α
+  | [] => wires (fun _ => .const false)
+  | a :: l =>
+    (extend (E a) ((par E l).mapIn Sum.inl)).mapOut
+      (fun b => if b = a then Sum.inl () else Sum.inr b)
+
+theorem par_eval [DecidableEq α] (E : α → MCircuit β Unit) (l : List α) (x : β → Bool)
+    (b : α) (hb : b ∈ l) : (par E l).eval x b = (E b).eval x () := by
+  induction l with
+  | nil => simp at hb
+  | cons a l ih =>
+    simp only [par, mapOut_eval, extend_eval]
+    by_cases h : b = a
+    · subst h
+      simp
+    · simp only [h, ite_false, Sum.elim_inr, mapIn_eval]
+      exact ih (by simpa [h] using hb)
+
+theorem par_size_le [DecidableEq α] (E : α → MCircuit β Unit) (l : List α) (B : ℕ)
+    (hE : ∀ a, (E a).size ≤ B) : (par E l).size ≤ l.length * B := by
+  induction l with
+  | nil => simp [par, wires_size]
+  | cons a l ih =>
+    simp only [par, mapOut_size, extend_size, mapIn_size, List.length_cons]
+    have := hE a
+    nlinarith
+
+/-- `par` over all elements of a finite type. -/
+noncomputable def parAll [Fintype α] [DecidableEq α] (E : α → MCircuit β Unit) : MCircuit β α :=
+  par E (Finset.univ : Finset α).toList
+
+theorem parAll_eval [Fintype α] [DecidableEq α] (E : α → MCircuit β Unit) (x : β → Bool)
+    (b : α) : (parAll E).eval x b = (E b).eval x () :=
+  par_eval E _ x b (by simp)
+
+theorem parAll_size_le [Fintype α] [DecidableEq α] (E : α → MCircuit β Unit) (B : ℕ)
+    (hE : ∀ a, (E a).size ≤ B) : (parAll E).size ≤ Fintype.card α * B := by
+  have := par_size_le E (Finset.univ : Finset α).toList B hE
+  rw [Finset.length_toList, Finset.card_univ] at this
+  exact this
+
+end MCircuit
+
+end NaturalProofs
+end
+end
+
+/-! ## Source file `CobhamLean/Machine/Circuit/Form.lean` (module `CobhamLean.Machine.Circuit.Form`). -/
+
+section
+/-!
+# Formulas and iterated circuits in the natural-proofs circuit model
+
+Two combinators on top of the vendored multi-output circuits `NaturalProofs.MCircuit`:
+
+* `BForm`: Boolean formulas over `{¬, ∧, ∨}` with their compilation `BForm.toMC` into a
+  single-output circuit with exactly `BForm.size` gates (`toMC_eval`, `toMC_size`), finite
+  disjunctions and conjunctions (`bigOr`, `bigAnd`), and families of formulas side by side
+  (`formsMC`, through the vendored `MCircuit.parAll`);
+* `iterMC`: `n` copies of a circuit from `α` to `α` placed one after another, computing
+  the `n`-th iterate (`iterMC_eval`) with `n` times as many gates (`iterMC_size`).
+-/
+
+namespace PNP.Machine.Circuit
+
+open NaturalProofs NaturalProofs.MCircuit
+
+variable {α β : Type}
+
+/-! ### Formulas -/
+
+/-- Boolean formulas with variables indexed by `α`. -/
+inductive BForm (α : Type) where
+  | var (a : α)
+  | const (b : Bool)
+  | not (φ : BForm α)
+  | and (φ ψ : BForm α)
+  | or (φ ψ : BForm α)
+
+namespace BForm
+
+/-- The value of a formula. -/
+def eval (x : α → Bool) : BForm α → Bool
+  | var a => x a
+  | const b => b
+  | not φ => !(φ.eval x)
+  | and φ ψ => φ.eval x && ψ.eval x
+  | or φ ψ => φ.eval x || ψ.eval x
+
+/-- The number of connectives. -/
+def size : BForm α → ℕ
+  | var _ => 0
+  | const _ => 0
+  | not φ => φ.size + 1
+  | and φ ψ => φ.size + ψ.size + 1
+  | or φ ψ => φ.size + ψ.size + 1
+
+/-- Two single-output circuits side by side. -/
+def pairMC (E F : MCircuit α Unit) : MCircuit α (Unit ⊕ Unit) := extend E (F.mapIn Sum.inl)
+
+theorem pairMC_eval (E F : MCircuit α Unit) (x : α → Bool) :
+    (pairMC E F).eval x = Sum.elim (E.eval x) (F.eval x) := by
+  rw [pairMC, extend_eval]
+  funext s
+  cases s <;> simp [mapIn_eval]
+
+theorem pairMC_size (E F : MCircuit α Unit) : (pairMC E F).size = E.size + F.size := by
+  simp [pairMC, extend_size, mapIn_size]
+
+/-- Compilation of a formula into a single-output circuit, one gate per connective. -/
+def toMC : BForm α → MCircuit α Unit
+  | var a => wires fun _ => .input a
+  | const b => wires fun _ => .const b
+  | not φ => (gate1 (.not (.input ()))).comp φ.toMC
+  | and φ ψ => (gate1 (.and (.input (.inl ())) (.input (.inr ())))).comp (pairMC φ.toMC ψ.toMC)
+  | or φ ψ => (gate1 (.or (.input (.inl ())) (.input (.inr ())))).comp (pairMC φ.toMC ψ.toMC)
+
+@[simp] theorem toMC_eval (φ : BForm α) (x : α → Bool) (u : Unit) :
+    φ.toMC.eval x u = φ.eval x := by
+  induction φ with
+  | var a => rfl
+  | const b => rfl
+  | not φ ih => simp [toMC, comp_eval, gate1_eval, Gate.eval, Wire.eval, ih, eval]
+  | and φ ψ ihφ ihψ =>
+    simp [toMC, comp_eval, gate1_eval, Gate.eval, Wire.eval, pairMC_eval, ihφ, ihψ, eval]
+  | or φ ψ ihφ ihψ =>
+    simp [toMC, comp_eval, gate1_eval, Gate.eval, Wire.eval, pairMC_eval, ihφ, ihψ, eval]
+
+@[simp] theorem toMC_size (φ : BForm α) : φ.toMC.size = φ.size := by
+  induction φ with
+  | var a => rfl
+  | const b => rfl
+  | not φ ih => simp [toMC, comp_size, gate1_size, ih, size]
+  | and φ ψ ihφ ihψ => simp [toMC, comp_size, gate1_size, pairMC_size, ihφ, ihψ, size]
+  | or φ ψ ihφ ihψ => simp [toMC, comp_size, gate1_size, pairMC_size, ihφ, ihψ, size]
+
+/-- The single-output circuit of a formula. -/
+def toCircuit (φ : BForm α) : Circuit α := φ.toMC.toCircuit ()
+
+@[simp] theorem toCircuit_eval (φ : BForm α) (x : α → Bool) : φ.toCircuit.eval x = φ.eval x :=
+  toMC_eval φ x ()
+
+@[simp] theorem toCircuit_size (φ : BForm α) : φ.toCircuit.size = φ.size := toMC_size φ
+
+/-- The disjunction of a list of formulas. -/
+def bigOr : List (BForm α) → BForm α
+  | [] => const false
+  | φ :: l => or φ (bigOr l)
+
+/-- The conjunction of a list of formulas. -/
+def bigAnd : List (BForm α) → BForm α
+  | [] => const true
+  | φ :: l => and φ (bigAnd l)
+
+@[simp] theorem eval_bigOr (x : α → Bool) (l : List (BForm α)) :
+    (bigOr l).eval x = l.any (eval x) := by
+  induction l with
+  | nil => rfl
+  | cons φ l ih => simp [bigOr, eval, ih]
+
+@[simp] theorem eval_bigAnd (x : α → Bool) (l : List (BForm α)) :
+    (bigAnd l).eval x = l.all (eval x) := by
+  induction l with
+  | nil => rfl
+  | cons φ l ih => simp [bigAnd, eval, ih]
+
+theorem size_bigOr_le (l : List (BForm α)) (B : ℕ) (h : ∀ φ ∈ l, φ.size ≤ B) :
+    (bigOr l).size ≤ l.length * (B + 1) := by
+  induction l with
+  | nil => simp [bigOr, size]
+  | cons φ l ih =>
+    have h1 := h φ List.mem_cons_self
+    have h2 := ih fun ψ hψ => h ψ (List.mem_cons_of_mem φ hψ)
+    simp only [bigOr, size, List.length_cons]
+    nlinarith
+
+theorem size_bigAnd_le (l : List (BForm α)) (B : ℕ) (h : ∀ φ ∈ l, φ.size ≤ B) :
+    (bigAnd l).size ≤ l.length * (B + 1) := by
+  induction l with
+  | nil => simp [bigAnd, size]
+  | cons φ l ih =>
+    have h1 := h φ List.mem_cons_self
+    have h2 := ih fun ψ hψ => h ψ (List.mem_cons_of_mem φ hψ)
+    simp only [bigAnd, size, List.length_cons]
+    nlinarith
+
+end BForm
+
+/-! ### Families of formulas -/
+
+/-- The formulas `φ b`, one per element `b` of a finite type, side by side. -/
+noncomputable def formsMC [Fintype β] [DecidableEq β] (φ : β → BForm α) : MCircuit α β :=
+  parAll fun b => (φ b).toMC
+
+@[simp] theorem formsMC_eval [Fintype β] [DecidableEq β] (φ : β → BForm α) (x : α → Bool)
+    (b : β) : (formsMC φ).eval x b = (φ b).eval x := by
+  simp [formsMC, parAll_eval]
+
+theorem formsMC_size_le [Fintype β] [DecidableEq β] (φ : β → BForm α) (B : ℕ)
+    (h : ∀ b, (φ b).size ≤ B) : (formsMC φ).size ≤ Fintype.card β * B :=
+  parAll_size_le _ B fun b => by simpa using h b
+
+/-! ### Iterated circuits -/
+
+/-- `n` copies of `C` one after another. -/
+def iterMC (C : MCircuit α α) : ℕ → MCircuit α α
+  | 0 => wires Wire.input
+  | n + 1 => (iterMC C n).comp C
+
+theorem iterMC_eval (C : MCircuit α α) (n : ℕ) (x : α → Bool) :
+    (iterMC C n).eval x = (C.eval)^[n] x := by
+  induction n generalizing x with
+  | zero => rfl
+  | succ n ih =>
+    funext a
+    simp only [iterMC, comp_eval, ih, Function.iterate_succ_apply]
+
+theorem iterMC_size (C : MCircuit α α) (n : ℕ) : (iterMC C n).size = n * C.size := by
+  induction n with
+  | zero => simp [iterMC, wires_size]
+  | succ n ih => simp only [iterMC, comp_size, ih]; ring
+
+end PNP.Machine.Circuit
+end
+
+/-! ## Source file `CobhamLean/Machine/Circuit/Tableau.lean` (module `CobhamLean.Machine.Circuit.Tableau`). -/
+
+section
+/-!
+# Polynomial-time machines have polynomial-size circuits
+
+For the vendored single-tape machines (`Complexity.Machine`), a polynomial-time map
+`f` (`Complexity.PolyTime f`) restricted to inputs of length `n` has, for each output position
+`j`, a circuit in the natural-proofs model (`NaturalProofs.Circuit (Fin n)`) with at most
+`n ^ c + c` gates computing the bit `(f x).getD j false` (`polyTime_in_ppoly`); the same holds
+for the output-length bits `j < |f x|` (`polyTime_length_in_ppoly`).
+
+The circuit is the tableau of the computation, built on the vendored Cook–Levin rows:
+
+* a row (`FiniteRows.encode`) is fed to circuits in one-hot form (`oneHot`);
+* each cell of the successor row is a decision tree over the row
+  (`FiniteRows.eval_transitionTree`, at most three queries), compiled to a formula
+  (`treeForm`, `treeForm_eval`, `treeForm_size_le`); all cells side by side form the step
+  circuit `stepMC`;
+* `T` step circuits one after another (`iterMC`) compute the windowed run
+  `boundedRun`, which agrees with the machine (`evolveWindow_start_equivalent`);
+* the input row (`initForm`) and the output bit (`outForm`, through `bits_getD`) are
+  formulas of size at most one gate per cell and two gates per output position.
+-/
+
+namespace PNP.Machine.Circuit
+
+open NaturalProofs NaturalProofs.MCircuit Complexity Complexity.FiniteRows
+  Complexity.LocalConstraint
+
+/-! ### One-hot rows and decision trees -/
+
+/-- The one-hot bits of a valuation: bit `(s, v)` says that slot `s` has value `v`. -/
+def oneHot {m d : ℕ} (r : Fin m → Fin (d + 1)) : Fin m × Fin (d + 1) → Bool :=
+  fun p => decide (r p.1 = p.2)
+
+/-- The formula "the tree `t` evaluates to `u`" over one-hot inputs. -/
+def treeForm {m d : ℕ} : Tree m d → Fin (d + 1) → BForm (Fin m × Fin (d + 1))
+  | .value v, u => .const (decide (v = u))
+  | .query s br, u => BForm.bigOr ((List.finRange (d + 1)).map fun v =>
+      BForm.and (.var (s, v)) (treeForm (br v) u))
+
+theorem treeForm_eval {m d : ℕ} (r : Fin m → Fin (d + 1)) (t : Tree m d) (u : Fin (d + 1)) :
+    (treeForm t u).eval (oneHot r) = decide (t.eval r = u) := by
+  induction t with
+  | value v => rfl
+  | query s br ih =>
+    simp only [treeForm, BForm.eval_bigOr, Tree.eval]
+    rw [Bool.eq_iff_iff]
+    simp only [List.any_map, List.any_eq_true, List.mem_finRange, true_and, Function.comp,
+      BForm.eval, ih, oneHot, Bool.and_eq_true, decide_eq_true_eq]
+    constructor
+    · rintro ⟨v, rfl, h⟩
+      exact decide_eq_true h
+    · intro h
+      exact ⟨r s, rfl, of_decide_eq_true h⟩
+
+/-- The size bound of `treeForm` for trees with at most `q` queries on every branch. -/
+def treeBound (d : ℕ) : ℕ → ℕ
+  | 0 => 0
+  | q + 1 => (d + 1) * (treeBound d q + 2)
+
+theorem treeForm_size_le {m d : ℕ} : ∀ (q : ℕ) (t : Tree m d) (u : Fin (d + 1)),
+    QueriesAtMost q t → (treeForm t u).size ≤ treeBound d q
+  | _, .value v, u, _ => by simp [treeForm, BForm.size]
+  | 0, .query _ _, _, h => False.elim h
+  | q + 1, .query s br, u, h => by
+    have hb := BForm.size_bigOr_le ((List.finRange (d + 1)).map fun v =>
+      BForm.and (.var (s, v)) (treeForm (br v) u)) (treeBound d q + 1) (by
+        intro φ hφ
+        simp only [List.mem_map, List.mem_finRange, true_and] at hφ
+        obtain ⟨v, rfl⟩ := hφ
+        have := treeForm_size_le q (br v) u (h v)
+        simp only [BForm.size]
+        omega)
+    simp only [List.length_map, List.length_finRange] at hb
+    simp only [treeForm, treeBound]
+    exact hb
+
+/-! ### The step circuit -/
+
+variable (M : Machine)
+
+/-- The circuit of one tableau step: every cell of the successor row from its tree. -/
+noncomputable def stepMC (w : ℕ) (hw : 0 < w) :
+    MCircuit (Slot w × Value M) (Slot w × Value M) :=
+  formsMC fun p => treeForm (transitionTree M w hw p.1) p.2
+
+theorem stepMC_eval (w : ℕ) (hw : 0 < w) (s : Status M)
+    (hl : s.tape.left.length ≤ w) (hr : s.tape.right.length ≤ w) :
+    (stepMC M w hw).eval (oneHot (encode M w s)) = oneHot (encode M w (tickWindow M w s)) := by
+  funext p
+  simp only [stepMC, formsMC_eval, treeForm_eval]
+  rw [eval_transitionTree M w hw s p.1 hl hr]
+  rfl
+
+theorem stepMC_size_le (w : ℕ) (hw : 0 < w) :
+    (stepMC M w hw).size ≤ (2 * w + 1) * (M.states + 4) * treeBound (M.states + 3) 3 := by
+  have h := formsMC_size_le (fun p : Slot w × Value M => treeForm (transitionTree M w hw p.1) p.2)
+    (treeBound (M.states + 3) 3)
+    (fun p => treeForm_size_le 3 _ _ (transitionTree_queries M w hw p.1))
+  unfold stepMC
+  simpa [Fintype.card_prod, Fintype.card_fin] using h
+
+theorem evolveWindow_eq_iterate (w n : ℕ) (s : Status M) :
+    evolveWindow M w n s = (tickWindow M w)^[n] s := by
   induction n generalizing s with
   | zero => rfl
-  | succ n ih => exact ih (tickWindow M width s)
+  | succ n ih => exact ih (tickWindow M w s)
 
-/-- Finite windows preserve the full execution semantics through the requested
-horizon. The bound is on the actual reference computation, not its padding. -/
-theorem evolveWindow_equivalent (M : Machine) (width n : Nat) (s s' : Status M)
-    (h : s.Equivalent s') (hsize : s'.tape.size + 2 * n ≤ width) :
-    (evolveWindow M width n s).Equivalent (evolve M n s') := by
-  induction n generalizing s s' with
-  | zero => exact h
-  | succ n ih =>
-    have hs := tick_size_le M s'
-    have hnext : (tickWindow M width s).Equivalent (tick M s') :=
-      (tick_equivalent M s s' h).window width (by omega)
-    have hbound : (tick M s').tape.size + 2 * n ≤ width := by omega
-    exact ih _ _ hnext hbound
+theorem tickWindow_lengths (w : ℕ) (s : Status M) :
+    (tickWindow M w s).tape.left.length = w ∧ (tickWindow M w s).tape.right.length = w := by
+  simp [tickWindow]
 
-theorem evolveWindow_start_equivalent (M : Machine) (width n : Nat) (s : Status M)
-    (hsize : s.tape.size + 2 * n ≤ width) :
-    (evolveWindow M width n (s.window width)).Equivalent (evolve M n s) := by
-  apply evolveWindow_equivalent
-  · exact (Status.Equivalent.refl M s).window width (by omega)
-  · exact hsize
-
-/-- Start the finite computation with a padded binary input. -/
-def boundedRun (M : Machine) (width n : Nat) (input : List Bool) : Status M :=
-  evolveWindow M width n ((Status.running (initial M input)).window width)
-
-/-- A finite-width tableau reaches an accepting status exactly when the
-original infinite-tape machine accepts within the same instruction bound. -/
-theorem boundedRun_accepted_iff (M : Machine) (width n : Nat) (input : List Bool)
-    (hsize : input.length + 2 * n ≤ width) :
-    (boundedRun M width n input).Accepted ↔
-      ∃ t, runInput M n input = some (true, t) := by
-  have h := evolveWindow_start_equivalent M width n (.running (initial M input))
-    (by simpa only [Status.tape, initial, Tape.size_ofInput] using hsize)
-  exact h.accepted.trans (evolve_accepted_iff M n (initial M input))
-
-theorem evolveWindow_lengths (M : Machine) (width n : Nat) (s : Status M)
-    (h : s.tape.left.length = width ∧ s.tape.right.length = width) :
-    (evolveWindow M width n s).tape.left.length = width ∧
-    (evolveWindow M width n s).tape.right.length = width := by
+/-- `n` step circuits compute `n` rounds of the windowed run. -/
+theorem iterMC_stepMC_eval (w : ℕ) (hw : 0 < w) (n : ℕ) (s : Status M)
+    (hl : s.tape.left.length ≤ w) (hr : s.tape.right.length ≤ w) :
+    (iterMC (stepMC M w hw) n).eval (oneHot (encode M w s)) =
+      oneHot (encode M w (evolveWindow M w n s)) := by
+  rw [iterMC_eval, evolveWindow_eq_iterate]
   induction n generalizing s with
-  | zero => exact h
+  | zero => rfl
   | succ n ih =>
-    apply ih
-    simp [tickWindow]
+    obtain ⟨h1, h2⟩ := tickWindow_lengths M w s
+    rw [Function.iterate_succ_apply, Function.iterate_succ_apply, stepMC_eval M w hw s hl hr,
+      ih _ h1.le h2.le]
 
-theorem boundedRun_lengths (M : Machine) (width n : Nat) (input : List Bool) :
-    (boundedRun M width n input).tape.left.length = width ∧
-    (boundedRun M width n input).tape.right.length = width := by
-  apply evolveWindow_lengths
-  simp
+/-! ### The input row -/
 
-end Complexity
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/FiniteRows.lean` (module `CobhamLean.Vendor.Complexity.FiniteRows`). Core-only source: compatibility preamble. -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/FiniteRows.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-/-!
-Finite encodings of computation rows and explicit local transition trees. A row
-has one finite-control value and two head-relative tape windows. Each output
-cell consults at most the control, scanned symbol, and one neighboring cell.
--/
-
-@[expose] public section
-
-namespace Complexity.FiniteRows
-
-open LocalConstraint
-
-abbrev Value (M : Machine) := Fin (M.states + 4)
-abbrev Slot (width : Nat) := Fin (2 * width + 1)
-abbrev Row (M : Machine) (width : Nat) := Slot width → Value M
-
-def stateSlot (width : Nat) : Slot width := ⟨0, by omega⟩
-def leftSlot (width : Nat) (i : Fin width) : Slot width := ⟨i.val + 1, by omega⟩
-def rightSlot (width : Nat) (i : Fin width) : Slot width := ⟨width + i.val + 1, by omega⟩
-
-inductive Cell (width : Nat) where
-  | state
-  | left (i : Fin width)
-  | right (i : Fin width)
-
-def Cell.slot {width : Nat} : Cell width → Slot width
-  | .state => stateSlot width
-  | .left i => leftSlot width i
-  | .right i => rightSlot width i
-
-def coordinate (width : Nat) (slot : Slot width) : Cell width :=
-  if h0 : slot.val = 0 then .state
-  else if hl : slot.val ≤ width then .left ⟨slot.val - 1, by omega⟩
-  else .right ⟨slot.val - width - 1, by omega⟩
-
-@[simp] theorem coordinate_slot {width : Nat} (c : Cell width) :
-    coordinate width c.slot = c := by
-  cases c with
-  | state => simp [Cell.slot, stateSlot, coordinate]
-  | left i =>
-    have hl : i.val + 1 ≤ width := by omega
-    simp [Cell.slot, leftSlot, coordinate, hl]
-  | right i =>
-    have hl : ¬ width + i.val + 1 ≤ width := by omega
-    simp only [Cell.slot, rightSlot, coordinate, Nat.add_eq_zero_iff,
-      Nat.one_ne_zero, and_false, ↓reduceDIte, hl, Cell.right.injEq]
-    apply Fin.ext
-    change width + i.val + 1 - width - 1 = i.val
-    omega
-
-@[simp] theorem slot_coordinate {width : Nat} (i : Slot width) :
-    (coordinate width i).slot = i := by
-  simp only [coordinate]
-  split
-  · apply Fin.ext
-    simp only [Cell.slot, stateSlot]
-    omega
-  · split <;> apply Fin.ext <;> simp only [Cell.slot, leftSlot, rightSlot] <;> omega
-
-theorem slot_cases {width : Nat} (i : Slot width) :
-    i = stateSlot width ∨ (∃ j, i = leftSlot width j) ∨ ∃ j, i = rightSlot width j := by
-  have h := slot_coordinate i
-  cases hc : coordinate width i with
-  | state => exact Or.inl (by simpa only [hc, Cell.slot] using h.symm)
-  | left j => exact Or.inr (Or.inl ⟨j, by simpa only [hc, Cell.slot] using h.symm⟩)
-  | right j => exact Or.inr (Or.inr ⟨j, by simpa only [hc, Cell.slot] using h.symm⟩)
-
-/-- Symbol codes are blank=0, false=1, true=2, separator=3. -/
-def symbolValue (M : Machine) : Symbol → Value M
-  | .blank => ⟨0, by omega⟩
-  | .bit false => ⟨1, by omega⟩
-  | .bit true => ⟨2, by omega⟩
-  | .sep => ⟨3, by omega⟩
-
-def decodeSymbol (M : Machine) (v : Value M) : Symbol :=
-  match v.val with
-  | 1 => .bit false
-  | 2 => .bit true
-  | 3 => .sep
-  | _ => .blank
-
-@[simp] theorem decodeSymbol_symbolValue (M : Machine) (s : Symbol) :
-    decodeSymbol M (symbolValue M s) = s := by
-  cases s with
-  | blank => rfl
-  | sep => rfl
-  | bit b => cases b <;> rfl
-
-theorem symbolValue_injective (M : Machine) {s t : Symbol}
-    (h : symbolValue M s = symbolValue M t) : s = t := by
-  have hh := congrArg (decodeSymbol M) h
-  simpa using hh
-
-inductive Control (M : Machine) where
-  | halted (decision : Bool)
-  | running (state : Fin (M.states + 1))
-
-def decisionValue (M : Machine) (b : Bool) : Value M :=
-  ⟨if b then 1 else 0, by cases b <;> simp⟩
-
-def stateValue (M : Machine) (q : Fin (M.states + 1)) : Value M :=
-  ⟨q.val + 2, by omega⟩
-
-def controlValue (M : Machine) : Control M → Value M
-  | .halted b => decisionValue M b
-  | .running q => stateValue M q
-
-def decodeControl (M : Machine) (v : Value M) : Control M :=
-  if v.val < 2 then .halted (v.val == 1)
-  else if h : v.val - 2 < M.states + 1 then .running ⟨v.val - 2, h⟩
-  else .halted false
-
-@[simp] theorem decodeControl_controlValue (M : Machine) (c : Control M) :
-    decodeControl M (controlValue M c) = c := by
-  cases c with
-  | halted b => cases b <;> simp [controlValue, decisionValue, decodeControl]
-  | running q =>
-    have hl : ¬ q.val + 2 < 2 := by omega
-    simp [controlValue, stateValue, decodeControl, hl, q.isLt]
-
-theorem controlValue_injective (M : Machine) {c c' : Control M}
-    (h : controlValue M c = controlValue M c') : c = c' := by
-  have hh := congrArg (decodeControl M) h
-  simpa using hh
-
-def control {M : Machine} : Status M → Control M
-  | .running c => .running c.state
-  | .halted b _ => .halted b
-
-def encodeCell (M : Machine) {width : Nat} (s : Status M) : Cell width → Value M
-  | .state => controlValue M (control s)
-  | .left i => symbolValue M (s.tape.left.getD i.val .blank)
-  | .right i => symbolValue M (s.tape.right.getD i.val .blank)
-
-def encode (M : Machine) (width : Nat) (s : Status M) : Row M width :=
-  fun i => encodeCell M s (coordinate width i)
-
-@[simp] theorem encode_slot (M : Machine) {width : Nat} (s : Status M) (c : Cell width) :
-    encode M width s c.slot = encodeCell M s c := by simp [encode]
-
-@[simp] theorem encode_state (M : Machine) (width : Nat) (s : Status M) :
-    encode M width s (stateSlot width) = controlValue M (control s) :=
-  encode_slot M s .state
-
-@[simp] theorem encode_left (M : Machine) (width : Nat) (s : Status M) (i : Fin width) :
-    encode M width s (leftSlot width i) = symbolValue M (s.tape.left.getD i.val .blank) :=
-  encode_slot M s (.left i)
-
-@[simp] theorem encode_right (M : Machine) (width : Nat) (s : Status M) (i : Fin width) :
-    encode M width s (rightSlot width i) = symbolValue M (s.tape.right.getD i.val .blank) :=
-  encode_slot M s (.right i)
-
-theorem encode_accepted_iff (M : Machine) (width : Nat) (s : Status M) :
-    encode M width s (stateSlot width) = decisionValue M true ↔ s.Accepted := by
-  cases s with
-  | halted b t => cases b <;> simp [control, controlValue, decisionValue, Status.Accepted]
-  | running c =>
-    simp only [encode_state, control, controlValue, stateValue, decisionValue,
-      ↓reduceIte, Fin.mk.injEq, Status.Accepted, iff_false]
-    omega
-
-/-- One symbol may be a constant or a cell from either side of the old head. -/
-inductive Source where
-  | value (s : Symbol)
-  | left (index : Nat)
-  | right (index : Nat)
-
-def Source.read (t : Tape) : Source → Symbol
-  | .value a => a
-  | .left i => t.left.getD i .blank
-  | .right i => t.right.getD i .blank
-
-/-- A single neighbor query, using an implicit blank outside the finite window. -/
-def sourceTree (M : Machine) (width : Nat) : Source → Tree (2 * width + 1) (M.states + 3)
-  | .value a => .value (symbolValue M a)
-  | .left i =>
-    if hi : i < width then .query (leftSlot width ⟨i, hi⟩) Tree.value
-    else .value (symbolValue M .blank)
+/-- The formula of input-row bit `p` on the input bits `x : Fin n → Bool`. -/
+def initForm (n w : ℕ) (p : Slot w × Value M) : BForm (Fin n) :=
+  match coordinate w p.1 with
+  | .state => .const (decide (controlValue M (.running M.start) = p.2))
+  | .left _ => .const (decide (symbolValue M .blank = p.2))
   | .right i =>
-    if hi : i < width then .query (rightSlot width ⟨i, hi⟩) Tree.value
-    else .value (symbolValue M .blank)
+    if h : i.val < n then
+      (if symbolValue M (.bit true) = p.2 then .var ⟨i.val, h⟩
+        else if symbolValue M (.bit false) = p.2 then .not (.var ⟨i.val, h⟩)
+        else .const false)
+    else .const (decide (symbolValue M .blank = p.2))
 
-theorem sourceTree_eval (M : Machine) (width : Nat) (s : Status M) (src : Source)
-    (hl : s.tape.left.length ≤ width) (hr : s.tape.right.length ≤ width) :
-    (sourceTree M width src).eval (encode M width s) = symbolValue M (src.read s.tape) := by
-  cases src with
-  | value a => rfl
-  | left i =>
-    by_cases hi : i < width
-    · simp [sourceTree, hi, Tree.eval, Source.read]
-    · have hn : s.tape.left.length ≤ i := by omega
-      simp [sourceTree, hi, Tree.eval, Source.read, List.getD, List.getElem?_eq_none hn]
-  | right i =>
-    by_cases hi : i < width
-    · simp [sourceTree, hi, Tree.eval, Source.read]
-    · have hn : s.tape.right.length ≤ i := by omega
-      simp [sourceTree, hi, Tree.eval, Source.read, List.getD, List.getElem?_eq_none hn]
+theorem initForm_size_le (n w : ℕ) (p : Slot w × Value M) : (initForm M n w p).size ≤ 1 := by
+  unfold initForm
+  split
+  · simp [BForm.size]
+  · simp [BForm.size]
+  · split
+    · split
+      · simp [BForm.size]
+      · split <;> simp [BForm.size]
+    · simp [BForm.size]
 
-def leftSource (a : Symbol) (d : Move) (i : Nat) : Source :=
-  match d with
-  | .left => .left (i + 1)
-  | .stay => .left i
-  | .right => match i with
-    | 0 => .value a
-    | i + 1 => .left i
+theorem symbolValue_bit_ne (b : Bool) : symbolValue M (.bit b) ≠ symbolValue M (.bit !b) := by
+  intro h
+  have := symbolValue_injective M h
+  cases b <;> simp_all
 
-def rightSource (a : Symbol) (d : Move) (i : Nat) : Source :=
-  match d with
-  | .left => match i with
-    | 0 => .left 0
-    | 1 => .value a
-    | i + 2 => .right (i + 1)
-  | .stay => match i with
-    | 0 => .value a
-    | i + 1 => .right (i + 1)
-  | .right => .right (i + 1)
+theorem initForm_eval (n w : ℕ) (x : Fin n → Bool) :
+    (fun p => (initForm M n w p).eval x) =
+      oneHot (encode M w ((Status.running (initial M (List.ofFn x))).window w)) := by
+  funext p
+  obtain ⟨sl, v⟩ := p
+  rw [encode_window]
+  simp only [oneHot, encode]
+  rcases slot_cases sl with rfl | ⟨i, rfl⟩ | ⟨i, rfl⟩
+  · have hc : coordinate w (stateSlot w) = .state := coordinate_slot (width := w) .state
+    simp [initForm, hc, encodeCell, FiniteRows.control, BForm.eval, initial]
+  · have hc : coordinate w (leftSlot w i) = .left i := coordinate_slot (width := w) (.left i)
+    simp [initForm, hc, encodeCell, BForm.eval, Status.tape, initial, Tape.ofInput]
+  · have hc : coordinate w (rightSlot w i) = .right i := coordinate_slot (width := w) (.right i)
+    simp only [initForm, hc, encodeCell, Status.tape, initial, Tape.ofInput]
+    by_cases hi : i.val < n
+    · have hg : ((List.ofFn x).map Symbol.bit).getD i.val .blank = .bit (x ⟨i.val, hi⟩) := by
+        simp [List.getD, hi]
+      simp only [hg, hi, ↓reduceDIte]
+      cases hx : x ⟨i.val, hi⟩
+      · have hne := symbolValue_bit_ne M false
+        by_cases h1 : symbolValue M (.bit true) = v
+        · subst h1; simp_all [BForm.eval]
+        · by_cases h2 : symbolValue M (.bit false) = v
+          · subst h2; simp_all [BForm.eval]
+          · simp_all [BForm.eval]
+      · by_cases h1 : symbolValue M (.bit true) = v
+        · subst h1; simp_all [BForm.eval]
+        · by_cases h2 : symbolValue M (.bit false) = v
+          · subst h2
+            have hne := symbolValue_bit_ne M false
+            simp_all [BForm.eval]
+          · simp_all [BForm.eval]
+    · have hg : ((List.ofFn x).map Symbol.bit).getD i.val .blank = .blank := by
+        simp [List.getD, hi]
+      simp only [hg, hi, ↓reduceDIte]
+      simp [BForm.eval]
 
-theorem leftSource_read (t : Tape) (a : Symbol) (d : Move) (i : Nat) :
-    (leftSource a d i).read t = ((t.write a).move d).left.getD i .blank := by
-  cases d with
-  | stay => rfl
-  | left => rw [Tape.move_left_left_getD, Tape.write_left_getD]; rfl
-  | right =>
-    cases i with
-    | zero => rw [Tape.move_right_left_getD_zero, Tape.write_right_getD_zero]; rfl
-    | succ i => rw [Tape.move_right_left_getD_succ, Tape.write_left_getD]; rfl
+/-! ### The output bits -/
 
-theorem rightSource_read (t : Tape) (a : Symbol) (d : Move) (i : Nat) :
-    (rightSource a d i).read t = ((t.write a).move d).right.getD i .blank := by
-  cases d with
-  | right => rw [Tape.move_right_right_getD, Tape.write_right_getD_succ]; rfl
-  | stay =>
-    cases i with
-    | zero => rfl
-    | succ i =>
-      change t.right.getD (i + 1) .blank = (t.write a).right.getD (i + 1) .blank
-      exact (Tape.write_right_getD_succ t a i).symm
-  | left =>
-    cases i with
-    | zero => rw [Tape.move_left_right_getD_zero, Tape.write_left_getD]; rfl
-    | succ i =>
-      cases i with
-      | zero => rw [Tape.move_left_right_getD_succ, Tape.write_right_getD_zero]; rfl
-      | succ i => rw [Tape.move_left_right_getD_succ, Tape.write_right_getD_succ]; rfl
+/-- Whether a symbol is a bit. -/
+def isBitSym : Symbol → Bool
+  | .bit _ => true
+  | _ => false
 
-def haltTree (M : Machine) (width : Nat) (b : Bool) :
-    Cell width → Tree (2 * width + 1) (M.states + 3)
-  | .state => .value (decisionValue M b)
-  | .left i => sourceTree M width (.left i.val)
-  | .right i => sourceTree M width (.right i.val)
-
-/-- A finite tree for one output cell of one decoded machine instruction. -/
-def instructionTree (M : Machine) (width : Nat) :
-    Instruction (M.states + 1) → Cell width → Tree (2 * width + 1) (M.states + 3)
-  | .halt b, c => haltTree M width b c
-  | .step _ _ q, .state => .value (stateValue M q)
-  | .step a d _, .left i => sourceTree M width (leftSource a d i.val)
-  | .step a d _, .right i => sourceTree M width (rightSource a d i.val)
-
-/-- The status obtained by executing a specified single local instruction. -/
-def instructionStatus (M : Machine) (t : Tape) : Instruction (M.states + 1) → Status M
-  | .halt b => .halted b t
-  | .step a d q => .running ⟨q, (t.write a).move d⟩
-
-theorem haltTree_eval (M : Machine) (width : Nat) (s : Status M) (b : Bool)
-    (c : Cell width) (hl : s.tape.left.length ≤ width) (hr : s.tape.right.length ≤ width) :
-    (haltTree M width b c).eval (encode M width s) =
-      encodeCell M (.halted b s.tape) c := by
-  cases c with
-  | state => rfl
-  | left i => exact sourceTree_eval M width s (.left i.val) hl hr
-  | right i => exact sourceTree_eval M width s (.right i.val) hl hr
-
-theorem instructionTree_eval (M : Machine) (width : Nat) (s : Status M)
-    (instruction : Instruction (M.states + 1)) (c : Cell width)
-    (hl : s.tape.left.length ≤ width) (hr : s.tape.right.length ≤ width) :
-    (instructionTree M width instruction c).eval (encode M width s) =
-      encodeCell M (instructionStatus M s.tape instruction) c := by
-  cases instruction with
-  | halt b => exact haltTree_eval M width s b c hl hr
-  | step a d q =>
-    cases c with
-    | state => rfl
-    | left i =>
-      rw [instructionTree, sourceTree_eval M width s _ hl hr]
-      exact congrArg (symbolValue M) (leftSource_read s.tape a d i.val)
-    | right i =>
-      rw [instructionTree, sourceTree_eval M width s _ hl hr]
-      exact congrArg (symbolValue M) (rightSource_read s.tape a d i.val)
-
-@[simp] theorem control_window (M : Machine) (width : Nat) (s : Status M) :
-    control (s.window width) = control s := by cases s <;> rfl
-
-@[simp] theorem encodeCell_window (M : Machine) (width : Nat) (s : Status M)
-    (c : Cell width) : encodeCell M (s.window width) c = encodeCell M s c := by
-  cases c with
-  | state => simp [encodeCell]
-  | left i =>
-    simp only [encodeCell, Status.window_tape, Tape.window_left_getD_lt _ _ _ i.isLt]
-  | right i =>
-    simp only [encodeCell, Status.window_tape, Tape.window_right_getD_lt _ _ _ i.isLt]
-
-@[simp] theorem encode_window (M : Machine) (width : Nat) (s : Status M) :
-    encode M width (s.window width) = encode M width s := by
-  funext i
-  exact encodeCell_window M width s (coordinate width i)
-
-/-- Read finite control, then the scanned symbol if running, then at most one
-neighbor. Every branch is a concrete finite tree of depth at most three. -/
-def transitionTreeCell (M : Machine) (width : Nat) (hwidth : 0 < width)
-    (c : Cell width) : Tree (2 * width + 1) (M.states + 3) :=
-  .query (stateSlot width) fun v =>
-    match decodeControl M v with
-    | .halted b => haltTree M width b c
-    | .running q => .query (rightSlot width ⟨0, hwidth⟩) fun scanned =>
-      instructionTree M width (M.code q (decodeSymbol M scanned)) c
-
-def transitionTree (M : Machine) (width : Nat) (hwidth : 0 < width)
-    (i : Slot width) : Tree (2 * width + 1) (M.states + 3) :=
-  transitionTreeCell M width hwidth (coordinate width i)
-
-theorem eval_transitionTreeCell (M : Machine) (width : Nat) (hwidth : 0 < width)
-    (s : Status M) (c : Cell width)
-    (hl : s.tape.left.length ≤ width) (hr : s.tape.right.length ≤ width) :
-    (transitionTreeCell M width hwidth c).eval (encode M width s) =
-      encodeCell M (tickWindow M width s) c := by
-  simp only [tickWindow, encodeCell_window]
-  cases s with
-  | halted b t =>
-    simpa only [transitionTreeCell, Tree.eval, encode_state, control,
-      decodeControl_controlValue, tick, Status.tape] using
-        haltTree_eval M width (.halted b t) b c hl hr
-  | running cfg =>
-    simp only [transitionTreeCell, Tree.eval, encode_state, control,
-      decodeControl_controlValue, encode_right, Status.tape, decodeSymbol_symbolValue]
-    rw [← Tape.read_eq_getD]
-    have h := instructionTree_eval M width (.running cfg)
-      (M.code cfg.state cfg.tape.read) c hl hr
-    cases hcode : M.code cfg.state cfg.tape.read <;>
-      simpa only [hcode, instructionStatus, tick, step, Status.tape] using h
-
-/-- Each cell of the finite successor row is exactly the result of its local
-finite decision tree, on every well-sized encoded computation status. -/
-theorem eval_transitionTree (M : Machine) (width : Nat) (hwidth : 0 < width)
-    (s : Status M) (i : Slot width)
-    (hl : s.tape.left.length ≤ width) (hr : s.tape.right.length ≤ width) :
-    (transitionTree M width hwidth i).eval (encode M width s) =
-      encode M width (tickWindow M width s) i :=
-  eval_transitionTreeCell M width hwidth s (coordinate width i) hl hr
-
-/-- A syntactic upper bound on the number of queries along every tree branch. -/
-def QueriesAtMost {m d : Nat} : Nat → Tree m d → Prop
-  | _, .value _ => True
-  | 0, .query _ _ => False
-  | n + 1, .query _ branches => ∀ v, QueriesAtMost n (branches v)
-
-theorem sourceTree_queries (M : Machine) (width n : Nat) (src : Source) :
-    QueriesAtMost (n + 1) (sourceTree M width src) := by
-  cases src with
-  | value a => trivial
-  | left i => by_cases hi : i < width <;> simp [sourceTree, hi, QueriesAtMost]
-  | right i => by_cases hi : i < width <;> simp [sourceTree, hi, QueriesAtMost]
-
-theorem haltTree_queries (M : Machine) (width n : Nat) (b : Bool) (c : Cell width) :
-    QueriesAtMost (n + 1) (haltTree M width b c) := by
-  cases c with
-  | state => trivial
-  | left i => exact sourceTree_queries M width n (.left i.val)
-  | right i => exact sourceTree_queries M width n (.right i.val)
-
-theorem instructionTree_queries (M : Machine) (width n : Nat)
-    (instruction : Instruction (M.states + 1)) (c : Cell width) :
-    QueriesAtMost (n + 1) (instructionTree M width instruction c) := by
-  cases instruction with
-  | halt b => exact haltTree_queries M width n b c
-  | step a d q =>
-    cases c with
-    | state => trivial
-    | left i => exact sourceTree_queries M width n _
-    | right i => exact sourceTree_queries M width n _
-
-theorem transitionTree_queries (M : Machine) (width : Nat) (hwidth : 0 < width)
-    (i : Slot width) : QueriesAtMost 3 (transitionTree M width hwidth i) := by
-  intro v
-  cases hc : decodeControl M v with
-  | halted b => simpa only [hc] using haltTree_queries M width 1 b (coordinate width i)
-  | running q =>
-    simp only [hc, QueriesAtMost]
-    intro scanned
-    exact instructionTree_queries M width 0 _ _
-
-theorem sum_map_le_constant {α : Type} (xs : List α) (f : α → Nat) (bound : Nat)
-    (h : ∀ x ∈ xs, f x ≤ bound) : (xs.map f).sum ≤ xs.length * bound := by
-  induction xs with
-  | nil => simp
-  | cons x xs ih =>
-    simp only [List.map_cons, List.sum_cons, List.length_cons, Nat.succ_mul]
-    have hx := h x List.mem_cons_self
-    have hs := ih (fun y hy => h y (List.mem_cons_of_mem x hy))
-    omega
-
-theorem leaves_le_of_queries {m d : Nat} (n : Nat) (tree : Tree m d)
-    (h : QueriesAtMost n tree) : tree.leaves ≤ (d + 1) ^ n := by
-  induction n generalizing tree with
-  | zero =>
-    cases tree with
-    | value v => simp [Tree.leaves]
-    | query slot branches => exact False.elim h
-  | succ n ih =>
-    cases tree with
-    | value v =>
-      simp only [Tree.leaves]
-      exact Nat.one_le_pow _ _ (by omega)
-    | query slot branches =>
-      have hs := sum_map_le_constant (List.finRange (d + 1))
-        (fun v => (branches v).leaves) ((d + 1) ^ n) (fun v _ => ih _ (h v))
-      simpa only [Tree.leaves, List.length_finRange, Nat.pow_succ, Nat.mul_comm] using hs
-
-theorem transitionTree_leaves_le (M : Machine) (width : Nat) (hwidth : 0 < width)
-    (i : Slot width) : (transitionTree M width hwidth i).leaves ≤ (M.states + 4) ^ 3 :=
-  leaves_le_of_queries 3 _ (transitionTree_queries M width hwidth i)
-
-/-- Each successor-cell constraint contains at most `D^4` forbidden tuples,
-where `D` is the fixed finite-control/symbol domain of this machine. -/
-theorem transitionTree_encode_length_le (M : Machine) (width : Nat) (hwidth : 0 < width)
-    (i target : Slot width) :
-    ((transitionTree M width hwidth i).encode target).length ≤ (M.states + 4) ^ 4 := by
-  have he := LocalConstraint.encode_length_le (transitionTree M width hwidth i) target
-  have hl := Nat.mul_le_mul_left (M.states + 4) (transitionTree_leaves_le M width hwidth i)
-  have hp : (M.states + 4) * (M.states + 4) ^ 3 = (M.states + 4) ^ 4 := by
-    calc
-      (M.states + 4) * (M.states + 4) ^ 3 = (M.states + 4) ^ 3 * (M.states + 4) :=
-        Nat.mul_comm _ _
-      _ = (M.states + 4) ^ 4 := (Nat.pow_succ _ 3).symm
-  rw [hp] at hl
-  exact Nat.le_trans he hl
-
-end Complexity.FiniteRows
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/WordShape.lean` (module `CobhamLean.Vendor.Complexity.WordShape`). Core-only source: compatibility preamble. -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/WordShape.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-/-!
-Local conditions describing a variable-length binary word followed by blanks.
-These conditions allow certificates of every length up to a bound, rather than
-silently replacing the NP verifier by one expecting fixed-length witnesses.
--/
-
-@[expose] public section
-
-namespace Complexity
-
-def WordShaped (xs : List Symbol) : Prop :=
-  (∀ i, xs.getD i .blank ≠ .sep) ∧
-  (∀ i, xs.getD i .blank = .blank → xs.getD (i + 1) .blank = .blank)
-
-theorem wordShaped_tail {a : Symbol} {xs : List Symbol}
-    (h : WordShaped (a :: xs)) : WordShaped xs := by
-  constructor
-  · intro i
-    simpa only [List.getD_cons_succ] using h.1 (i + 1)
-  · intro i hi
-    have hh := h.2 (i + 1)
-    simpa only [List.getD_cons_succ] using hh hi
-
-theorem wordShaped_blank {xs : List Symbol} (h : WordShaped xs)
-    (hzero : xs.getD 0 .blank = .blank) : BlankEq xs [] := by
-  intro i
-  change xs.getD i .blank = .blank
-  induction i with
-  | zero => exact hzero
-  | succ i ih => exact h.2 i ih
-
-/-- The local shape rules exclude nonblank symbols after the first blank. -/
-theorem wordShaped_bits {xs : List Symbol} (h : WordShaped xs) :
-    BlankEq xs ((Tape.bits xs).map Symbol.bit) := by
-  induction xs with
-  | nil => exact BlankEq.refl []
+theorem bits_getD (xs : List Symbol) (j : ℕ) :
+    (Tape.bits xs).getD j false =
+      ((List.range j).all (fun i => isBitSym (xs.getD i .blank)) &&
+        decide (xs.getD j .blank = .bit true)) := by
+  induction xs generalizing j with
+  | nil => simp [Tape.bits]
   | cons a xs ih =>
     cases a with
-    | blank => exact wordShaped_blank h rfl
-    | bit b => exact (ih (wordShaped_tail h)).cons (.bit b)
-    | sep => exact False.elim (h.1 0 rfl)
-
-theorem wordShaped_bits_length {xs : List Symbol} (h : WordShaped xs) :
-    ∃ word : List Bool, word.length ≤ xs.length ∧ BlankEq xs (word.map Symbol.bit) :=
-  ⟨Tape.bits xs, Tape.bits_length_le xs, wordShaped_bits h⟩
-
-theorem wordShaped_map_bits (word : List Bool) : WordShaped (word.map Symbol.bit) := by
-  induction word with
-  | nil => simp [WordShaped]
-  | cons b word ih =>
-    constructor
-    · intro i
-      cases i with
-      | zero => simp
-      | succ i => simpa only [List.map_cons, List.getD_cons_succ] using ih.1 i
-    · intro i hi
-      cases i with
-      | zero => simp at hi
-      | succ i =>
-        simpa only [List.map_cons, List.getD_cons_succ] using ih.2 i hi
-
-theorem wordShaped_of_blankEq {xs ys : List Symbol} (h : BlankEq xs ys)
-    (hy : WordShaped ys) : WordShaped xs := by
-  constructor
-  · intro i
-    simpa only [h i] using hy.1 i
-  · intro i hi
-    rw [h i] at hi
-    rw [h (i + 1)]
-    exact hy.2 i hi
-
-theorem wordShaped_iff {xs : List Symbol} :
-    WordShaped xs ↔ ∃ word : List Bool, BlankEq xs (word.map Symbol.bit) := by
-  constructor
-  · intro h
-    exact ⟨Tape.bits xs, wordShaped_bits h⟩
-  · intro ⟨word, h⟩
-    exact wordShaped_of_blankEq h (wordShaped_map_bits word)
-
-/-- Shape only needs to be checked inside the represented list: the infinite
-implicit suffix is already entirely blank. -/
-theorem wordShaped_of_local (xs : List Symbol)
-    (hsym : ∀ i, i < xs.length → xs.getD i .blank ≠ .sep)
-    (hblank : ∀ i, i + 1 < xs.length →
-      xs.getD i .blank = .blank → xs.getD (i + 1) .blank = .blank) :
-    WordShaped xs := by
-  constructor
-  · intro i
-    by_cases hi : i < xs.length
-    · exact hsym i hi
-    · simp [List.getD, List.getElem?_eq_none (by omega : xs.length ≤ i)]
-  · intro i hi
-    by_cases hnext : i + 1 < xs.length
-    · exact hblank i hnext hi
-    · simp [List.getD, List.getElem?_eq_none (by omega : xs.length ≤ i + 1)]
-
-end Complexity
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/InitialWord.lean` (module `CobhamLean.Vendor.Complexity.InitialWord`). Core-only source: compatibility preamble. -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/InitialWord.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-/-!
-Initial-row constraints for a fixed binary pfx followed by an arbitrary
-certificate of length at most a bound. The certificate may end early; local
-blank-propagation constraints require the rest of the window to be blank.
--/
-
-@[expose] public section
-
-namespace Complexity.InitialWord
-
-open CSPSAT LocalConstraint FiniteRows
-
-def pin {m d : Nat} (slot : Fin m) (value : Fin (d + 1)) : Instance m d :=
-  (Tree.value value).encode slot
-
-@[simp] theorem pin_correct {m d : Nat} (r : Valuation m d)
-    (slot : Fin m) (value : Fin (d + 1)) :
-    Satisfied r (pin slot value) ↔ r slot = value := value_encode_correct r slot value
-
-def allow {m d : Nat} (slot : Fin m) (values : List (Fin (d + 1))) : Instance m d :=
-  ((List.finRange (d + 1)).filter (fun v => !values.contains v)).map
-    (fun v => [(slot, v)])
-
-theorem allow_correct {m d : Nat} (r : Valuation m d)
-    (slot : Fin m) (values : List (Fin (d + 1))) :
-    Satisfied r (allow slot values) ↔ r slot ∈ values := by
-  constructor
-  · intro h
-    by_cases hm : r slot ∈ values
-    · exact hm
-    have hb : r slot ∈ (List.finRange (d + 1)).filter (fun v => !values.contains v) := by
-      simp [hm]
-    have hx := h [(slot, r slot)] (List.mem_map.mpr ⟨r slot, hb, rfl⟩)
-    obtain ⟨atom, ha, hn⟩ := hx
-    simp only [List.mem_singleton] at ha
-    subst atom
-    exact False.elim (hn rfl)
-  · intro h tuple ht
-    obtain ⟨v, hv, rfl⟩ := List.mem_map.mp ht
-    have hn : v ∉ values := by simpa using (List.mem_filter.mp hv).2
-    refine ⟨(slot, v), by simp, ?_⟩
-    intro heq
-    change r slot = v at heq
-    exact hn (heq ▸ h)
-
-theorem satisfied_append {m d : Nat} (r : Valuation m d) (a b : Instance m d) :
-    Satisfied r (a ++ b) ↔ Satisfied r a ∧ Satisfied r b := by
-  simp only [Satisfied, List.mem_append, or_imp, forall_and]
-
-def witnessValues (M : Machine) : List (Value M) :=
-  [symbolValue M .blank, symbolValue M (.bit false), symbolValue M (.bit true)]
-
-def rightCell (M : Machine) (width : Nat) (pfx : List Bool) (bound : Nat)
-    (i : Fin width) : Instance (2 * width + 1) (M.states + 3) :=
-  if i.val < pfx.length then
-    pin (rightSlot width i) (symbolValue M ((pfx.map Symbol.bit).getD i.val .blank))
-  else if i.val < pfx.length + bound then
-    allow (rightSlot width i) (witnessValues M)
-  else pin (rightSlot width i) (symbolValue M .blank)
-
-def blankCell (M : Machine) (width : Nat) (pfx : List Bool) (bound : Nat)
-    (fit : pfx.length + bound ≤ width) (i : Fin width) :
-    Instance (2 * width + 1) (M.states + 3) :=
-  if h : pfx.length ≤ i.val ∧ i.val + 1 < pfx.length + bound then
-    guard (rightSlot width i, symbolValue M .blank)
-      (pin (rightSlot width ⟨i.val + 1, by omega⟩) (symbolValue M .blank))
-  else []
-
-def problem (M : Machine) (width : Nat) (pfx : List Bool) (bound : Nat)
-    (fit : pfx.length + bound ≤ width) : Instance (2 * width + 1) (M.states + 3) :=
-  pin (stateSlot width) (stateValue M M.start) ++
-  (List.finRange width).flatMap (fun i => pin (leftSlot width i) (symbolValue M .blank)) ++
-  (List.finRange width).flatMap (rightCell M width pfx bound) ++
-  (List.finRange width).flatMap (blankCell M width pfx bound fit)
-
-def Conditions (M : Machine) (width : Nat) (pfx : List Bool) (bound : Nat)
-    (fit : pfx.length + bound ≤ width) (r : Row M width) : Prop :=
-  r (stateSlot width) = stateValue M M.start ∧
-  (∀ i, r (leftSlot width i) = symbolValue M .blank) ∧
-  (∀ i, if i.val < pfx.length then
-      r (rightSlot width i) = symbolValue M ((pfx.map Symbol.bit).getD i.val .blank)
-    else if i.val < pfx.length + bound then
-      r (rightSlot width i) ∈ witnessValues M
-    else r (rightSlot width i) = symbolValue M .blank) ∧
-  (∀ i : Fin width, ∀ h : pfx.length ≤ i.val ∧ i.val + 1 < pfx.length + bound,
-    r (rightSlot width i) = symbolValue M .blank →
-      r (rightSlot width ⟨i.val + 1, by omega⟩) = symbolValue M .blank)
-
-theorem problem_correct (M : Machine) (width : Nat) (pfx : List Bool) (bound : Nat)
-    (fit : pfx.length + bound ≤ width) (r : Row M width) :
-    Satisfied r (problem M width pfx bound fit) ↔ Conditions M width pfx bound fit r := by
-  have hr (i : Fin width) : Satisfied r (rightCell M width pfx bound i) ↔
-      (if i.val < pfx.length then
-        r (rightSlot width i) = symbolValue M ((pfx.map Symbol.bit).getD i.val .blank)
-      else if i.val < pfx.length + bound then r (rightSlot width i) ∈ witnessValues M
-      else r (rightSlot width i) = symbolValue M .blank) := by
-    simp only [rightCell]
-    split
-    · exact pin_correct _ _ _
-    · split
-      · exact allow_correct _ _ _
-      · exact pin_correct _ _ _
-  have hb (i : Fin width) : Satisfied r (blankCell M width pfx bound fit i) ↔
-      (∀ h : pfx.length ≤ i.val ∧ i.val + 1 < pfx.length + bound,
-        r (rightSlot width i) = symbolValue M .blank →
-          r (rightSlot width ⟨i.val + 1, by omega⟩) = symbolValue M .blank) := by
-    by_cases hc : pfx.length ≤ i.val ∧ i.val + 1 < pfx.length + bound
-    · simp [blankCell, hc, satisfied_guard_iff]
-    · simp [blankCell, hc, Satisfied]
-  simp only [problem, satisfied_append, pin_correct, satisfied_flatMap_iff,
-    List.mem_finRange, true_implies, hr, hb, Conditions]
-  simp only [and_assoc]
-
-def witnessSymbols (M : Machine) (width : Nat) (pfx : List Bool) (bound : Nat)
-    (fit : pfx.length + bound ≤ width) (r : Row M width) : List Symbol :=
-  List.ofFn (fun i : Fin bound =>
-    decodeSymbol M (r (rightSlot width ⟨pfx.length + i.val, by omega⟩)))
-
-@[simp] theorem witnessSymbols_length (M : Machine) (width : Nat) (pfx : List Bool)
-    (bound : Nat) (fit : pfx.length + bound ≤ width) (r : Row M width) :
-    (witnessSymbols M width pfx bound fit r).length = bound := by
-  simp [witnessSymbols]
-
-theorem witnessSymbols_getD (M : Machine) (width : Nat) (pfx : List Bool)
-    (bound : Nat) (fit : pfx.length + bound ≤ width) (r : Row M width)
-    (i : Fin bound) :
-    (witnessSymbols M width pfx bound fit r).getD i.val .blank =
-      decodeSymbol M (r (rightSlot width ⟨pfx.length + i.val, by omega⟩)) := by
-  simp [witnessSymbols, List.getD, i.isLt]
-
-theorem symbolValue_decode_of_mem (M : Machine) (value : Value M)
-    (h : value ∈ witnessValues M) : symbolValue M (decodeSymbol M value) = value := by
-  simp only [witnessValues, List.mem_cons, List.not_mem_nil, or_false] at h
-  rcases h with rfl | rfl | rfl <;> simp
-
-theorem decode_ne_sep_of_mem (M : Machine) (value : Value M)
-    (h : value ∈ witnessValues M) : decodeSymbol M value ≠ .sep := by
-  simp only [witnessValues, List.mem_cons, List.not_mem_nil, or_false] at h
-  rcases h with rfl | rfl | rfl <;> simp
-
-theorem witnessSymbols_shaped (M : Machine) (width : Nat) (pfx : List Bool)
-    (bound : Nat) (fit : pfx.length + bound ≤ width) (r : Row M width)
-    (h : Conditions M width pfx bound fit r) :
-    WordShaped (witnessSymbols M width pfx bound fit r) := by
-  have hm (i : Fin bound) :
-      r (rightSlot width ⟨pfx.length + i.val, by omega⟩) ∈ witnessValues M := by
-    have hi := h.2.2.1 (⟨pfx.length + i.val, by omega⟩ : Fin width)
-    simpa [show ¬ pfx.length + i.val < pfx.length by omega,
-      show pfx.length + i.val < pfx.length + bound by omega] using hi
-  apply wordShaped_of_local
-  · intro i hi
-    have hib : i < bound := by simpa using hi
-    rw [witnessSymbols_getD M width pfx bound fit r ⟨i, hib⟩]
-    exact decode_ne_sep_of_mem M _ (hm ⟨i, hib⟩)
-  · intro i hi hblank
-    have hib : i < bound := by simpa using Nat.lt_trans (Nat.lt_succ_self i) hi
-    have hinext : i + 1 < bound := by simpa using hi
-    rw [witnessSymbols_getD M width pfx bound fit r ⟨i, hib⟩] at hblank
-    rw [witnessSymbols_getD M width pfx bound fit r ⟨i + 1, hinext⟩]
-    have hraw : r (rightSlot width ⟨pfx.length + i, by omega⟩) = symbolValue M .blank := by
-      rw [← symbolValue_decode_of_mem M _ (hm ⟨i, hib⟩), hblank]
-    have hnext := h.2.2.2 (⟨pfx.length + i, by omega⟩ : Fin width) (by constructor <;> dsimp <;> omega) hraw
-    have hidx : pfx.length + (i + 1) = (pfx.length + i) + 1 := by omega
-    simp [hidx, hnext]
-
-
-theorem getD_append_left {xs ys : List Symbol} {i : Nat} (hi : i < xs.length) :
-    (xs ++ ys).getD i .blank = xs.getD i .blank := by
-  simp only [List.getD, List.getElem?_append_left hi]
-
-theorem getD_append_right {xs ys : List Symbol} {i : Nat} (hi : xs.length ≤ i) :
-    (xs ++ ys).getD i .blank = ys.getD (i - xs.length) .blank := by
-  simp only [List.getD, List.getElem?_append_right hi]
-
-theorem getD_map_bit_cases (word : List Bool) (i : Nat) :
-    (word.map Symbol.bit).getD i .blank = .blank ∨
-      (word.map Symbol.bit).getD i .blank = .bit false ∨
-      (word.map Symbol.bit).getD i .blank = .bit true := by
-  simp only [List.getD, List.getElem?_map]
-  cases word[i]? with
-  | none => simp
-  | some b => cases b <;> simp
-
-theorem encode_window (M : Machine) (width : Nat) (s : Status M) :
-    FiniteRows.encode M width (s.window width) = FiniteRows.encode M width s := by
-  funext slot
-  rcases slot_cases slot with rfl | ⟨i, rfl⟩ | ⟨i, rfl⟩
-  · cases s <;> rfl
-  · simp only [encode_left, Status.window_tape, Tape.window_left_getD_lt _ _ _ i.isLt]
-  · simp only [encode_right, Status.window_tape, Tape.window_right_getD_lt _ _ _ i.isLt]
-
-theorem initial_conditions (M : Machine) (width : Nat) (pfx word : List Bool)
-    (bound : Nat) (fit : pfx.length + bound ≤ width) (hw : word.length ≤ bound) :
-    Conditions M width pfx bound fit
-      (FiniteRows.encode M width (.running (initial M (pfx ++ word)))) := by
-  refine ⟨rfl, ?_, ?_, ?_⟩
-  · intro i
-    simp [Status.tape, initial, Tape.ofInput]
-  · intro i
-    simp only [encode_right, Status.tape, initial, Tape.ofInput, List.map_append]
-    by_cases hp : i.val < pfx.length
-    · simp only [hp, ↓reduceIte]
-      rw [getD_append_left (by simpa using hp)]
-    · simp only [hp, ↓reduceIte]
-      rw [getD_append_right (by simpa using (by omega : pfx.length ≤ i.val))]
-      simp only [List.length_map]
-      by_cases hb : i.val < pfx.length + bound
-      · simp only [hb, ↓reduceIte]
-        rcases getD_map_bit_cases word (i.val - pfx.length) with h | h | h <;>
-          simp only [h, witnessValues, List.mem_cons, List.not_mem_nil, or_false, true_or, or_true, eq_self]
-      · simp only [hb, ↓reduceIte]
-        have hlen : (word.map Symbol.bit).length ≤ i.val - pfx.length := by
-          simp only [List.length_map]; omega
-        simp [List.getD, List.getElem?_eq_none hlen]
-  · intro i hi hblank
-    simp only [encode_right, Status.tape, initial, Tape.ofInput] at hblank ⊢
-    apply congrArg (symbolValue M)
-    exact (wordShaped_map_bits (pfx ++ word)).2 i.val
-      (symbolValue_injective M hblank)
-
-theorem conditions_initial (M : Machine) (width : Nat) (pfx : List Bool)
-    (bound : Nat) (fit : pfx.length + bound ≤ width) (r : Row M width)
-    (h : Conditions M width pfx bound fit r) :
-    ∃ word : List Bool, word.length ≤ bound ∧
-      r = FiniteRows.encode M width (.running (initial M (pfx ++ word))) := by
-  obtain ⟨word, hlen, heq⟩ := wordShaped_bits_length
-    (witnessSymbols_shaped M width pfx bound fit r h)
-  have hw : word.length ≤ bound := by simpa using hlen
-  refine ⟨word, hw, ?_⟩
-  funext slot
-  rcases slot_cases slot with rfl | ⟨i, rfl⟩ | ⟨i, rfl⟩
-  · exact h.1
-  · simpa [Status.tape, initial, Tape.ofInput] using h.2.1 i
-  · simp only [encode_right, Status.tape, initial, Tape.ofInput, List.map_append]
-    have hc := h.2.2.1 i
-    by_cases hp : i.val < pfx.length
-    · simp only [hp, ↓reduceIte] at hc
-      rw [getD_append_left (by simpa using hp)]
-      exact hc
-    · simp only [hp, ↓reduceIte] at hc
-      rw [getD_append_right (by simpa using (by omega : pfx.length ≤ i.val))]
-      simp only [List.length_map]
-      by_cases hb : i.val < pfx.length + bound
-      · simp only [hb, ↓reduceIte] at hc
-        have hj : i.val - pfx.length < bound := by omega
-        have hval := heq (i.val - pfx.length)
-        rw [witnessSymbols_getD M width pfx bound fit r ⟨i.val - pfx.length, hj⟩] at hval
-        have hi : (⟨pfx.length + (i.val - pfx.length), by omega⟩ : Fin width) = i := by
-          apply Fin.ext; dsimp; omega
-        rw [hi] at hval
-        rw [← hval]
-        exact (symbolValue_decode_of_mem M _ hc).symm
-      · simp only [hb, ↓reduceIte] at hc
-        have hout : (word.map Symbol.bit).length ≤ i.val - pfx.length := by
-          simp only [List.length_map]; omega
-        simpa only [List.getD, List.getElem?_eq_none hout, Option.getD_none] using hc
-
-/-- Every satisfying initial row is precisely a fixed input prefix followed by
-one binary certificate of permitted length, with blank cells elsewhere. -/
-theorem problem_iff (M : Machine) (width : Nat) (pfx : List Bool)
-    (bound : Nat) (fit : pfx.length + bound ≤ width) (r : Row M width) :
-    Satisfied r (problem M width pfx bound fit) ↔
-      ∃ word : List Bool, word.length ≤ bound ∧
-        r = FiniteRows.encode M width
-          ((Status.running (initial M (pfx ++ word))).window width) := by
-  rw [problem_correct]
-  constructor
-  · intro h
-    obtain ⟨word, hw, heq⟩ := conditions_initial M width pfx bound fit r h
-    exact ⟨word, hw, (encode_window M width _).symm ▸ heq⟩
-  · rintro ⟨word, hw, rfl⟩
-    rw [encode_window]
-    exact initial_conditions M width pfx word bound fit hw
-
-end Complexity.InitialWord
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/CookLevin.lean` (module `CobhamLean.Vendor.Complexity.CookLevin`). Core-only source: compatibility preamble. -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/CookLevin.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-/-!
-Machine computation tableaux, using explicit finite transition trees and the
-proved finite-domain CSP-to-CNF translation. These theorems connect generated
-CNF satisfiability to actual bounded runs of the concrete Turing machine.
-Polynomial-time implementation of the generator is a separate obligation.
--/
-
-@[expose] public section
-
-namespace Complexity.CookLevin
-
-open CSPSAT LocalConstraint
-
-def transitionSystem (M : Machine) (width : Nat) (hwidth : 0 < width) :
-    Tableau.System (2 * width) (M.states + 3) :=
-  FiniteRows.transitionTree M width hwidth
-
-theorem next_encode (M : Machine) (width : Nat) (hwidth : 0 < width) (s : Status M)
-    (hl : s.tape.left.length ≤ width) (hr : s.tape.right.length ≤ width) :
-    Tableau.next (transitionSystem M width hwidth) (FiniteRows.encode M width s) =
-      FiniteRows.encode M width (tickWindow M width s) := by
-  funext i
-  exact FiniteRows.eval_transitionTree M width hwidth s i hl hr
-
-/-- The concrete finite transition trees simulate every step of the windowed
-machine, not an abstract or assumed transition relation. -/
-theorem iterate_encode (M : Machine) (width : Nat) (hwidth : 0 < width)
-    (steps : Nat) (s : Status M)
-    (hl : s.tape.left.length = width) (hr : s.tape.right.length = width) :
-    Tableau.iterate (transitionSystem M width hwidth) steps (FiniteRows.encode M width s) =
-      FiniteRows.encode M width (evolveWindow M width steps s) := by
-  induction steps with
-  | zero => rfl
-  | succ steps ih =>
-      rw [Tableau.iterate, ih, evolveWindow_succ_eq_tickWindow]
-      have hlen := evolveWindow_lengths M width steps s ⟨hl, hr⟩
-      exact next_encode M width hwidth _ (Nat.le_of_eq hlen.1) (Nat.le_of_eq hlen.2)
-
-def initialRow (M : Machine) (width : Nat) (input : List Bool) :
-    FiniteRows.Row M width :=
-  FiniteRows.encode M width ((Status.running (initial M input)).window width)
-
-theorem iterate_initialRow (M : Machine) (width : Nat) (hwidth : 0 < width)
-    (steps : Nat) (input : List Bool) :
-    Tableau.iterate (transitionSystem M width hwidth) steps (initialRow M width input) =
-      FiniteRows.encode M width (boundedRun M width steps input) := by
-  exact iterate_encode M width hwidth steps _ (by simp) (by simp)
-
-def accepting (M : Machine) (width : Nat) : Instance (2 * width + 1) (M.states + 3) :=
-  InitialWord.pin (FiniteRows.stateSlot width) (FiniteRows.decisionValue M true)
-
-theorem accepting_correct (M : Machine) (width : Nat) (s : Status M) :
-    Satisfied (FiniteRows.encode M width s) (accepting M width) ↔ s.Accepted := by
-  rw [accepting, InitialWord.pin_correct, FiniteRows.encode_accepted_iff]
-
-theorem iterate_initialRow_accepted_iff (M : Machine) (width : Nat) (hwidth : 0 < width)
-    (steps : Nat) (input : List Bool) (hsize : input.length + 2 * steps ≤ width) :
-    Satisfied (Tableau.iterate (transitionSystem M width hwidth) steps
-      (initialRow M width input)) (accepting M width) ↔
-      ∃ tape, runInput M steps input = some (true, tape) := by
-  rw [iterate_initialRow, accepting_correct]
-  exact boundedRun_accepted_iff M width steps input hsize
-
-/-- Constrain an entire finite row to a specified value. -/
-def pinRow {m d : Nat} (row : Valuation m d) : Instance m d :=
-  (List.finRange m).flatMap (fun slot => InitialWord.pin slot (row slot))
-
-theorem pinRow_correct {m d : Nat} (row value : Valuation m d) :
-    Satisfied value (pinRow row) ↔ value = row := by
-  simp only [pinRow, satisfied_flatMap_iff, List.mem_finRange, true_implies,
-    InitialWord.pin_correct]
-  constructor
-  · exact fun h => funext h
-  · intro h i
-    exact congrFun h i
-
-/-- The CNF for one fully specified binary input and an instruction horizon. -/
-def fixedInputFormula (M : Machine) (width steps : Nat) (hwidth : 0 < width)
-    (input : List Bool) : SAT.CNF :=
-  CSPSAT.encode (Tableau.problem (transitionSystem M width hwidth) steps
-    (pinRow (initialRow M width input)) (accepting M width))
-
-theorem fixedInputFormula_correct (M : Machine) (width steps : Nat) (hwidth : 0 < width)
-    (input : List Bool) (hsize : input.length + 2 * steps ≤ width) :
-    SAT.Satisfiable (fixedInputFormula M width steps hwidth input) ↔
-      ∃ tape, runInput M steps input = some (true, tape) := by
-  rw [fixedInputFormula, Tableau.satisfiable_encode_iff]
-  constructor
-  · rintro ⟨row, hi, hf⟩
-    have heq := (pinRow_correct _ _).mp hi
-    subst row
-    exact (iterate_initialRow_accepted_iff M width hwidth steps input hsize).mp hf
-  · intro h
-    exact ⟨initialRow M width input, (pinRow_correct _ _).mpr rfl,
-      (iterate_initialRow_accepted_iff M width hwidth steps input hsize).mpr h⟩
-
-/-- The actual verifier tableau allows an arbitrary bounded binary certificate
-after a fixed prefix; its validity is enforced by explicit initial-row clauses. -/
-def formula (M : Machine) (width steps : Nat) (hwidth : 0 < width)
-    (pfx : List Bool) (bound : Nat) (fit : pfx.length + bound ≤ width) : SAT.CNF :=
-  CSPSAT.encode (Tableau.problem (transitionSystem M width hwidth) steps
-    (InitialWord.problem M width pfx bound fit) (accepting M width))
-
-/-- Correctness of the certificate-guessing tableau, with an explicit tape
-window large enough for every permitted certificate and every counted step. -/
-theorem formula_correct (M : Machine) (width steps : Nat) (hwidth : 0 < width)
-    (pfx : List Bool) (bound : Nat) (fit : pfx.length + bound ≤ width)
-    (hsize : pfx.length + bound + 2 * steps ≤ width) :
-    SAT.Satisfiable (formula M width steps hwidth pfx bound fit) ↔
-      ∃ witness : List Bool, witness.length ≤ bound ∧
-        ∃ tape, runInput M steps (pfx ++ witness) = some (true, tape) := by
-  rw [formula, Tableau.satisfiable_encode_iff]
-  constructor
-  · rintro ⟨row, hi, hf⟩
-    obtain ⟨witness, hw, hrow⟩ := (InitialWord.problem_iff M width pfx bound fit row).mp hi
-    change row = initialRow M width (pfx ++ witness) at hrow
-    subst row
-    have hinput : (pfx ++ witness).length + 2 * steps ≤ width := by
-      simp only [List.length_append]
-      omega
-    exact ⟨witness, hw,
-      (iterate_initialRow_accepted_iff M width hwidth steps _ hinput).mp hf⟩
-  · rintro ⟨witness, hw, tape, hrun⟩
-    have hinput : (pfx ++ witness).length + 2 * steps ≤ width := by
-      simp only [List.length_append]
-      omega
-    refine ⟨initialRow M width (pfx ++ witness), ?_, ?_⟩
-    · exact (InitialWord.problem_iff M width pfx bound fit _).mpr ⟨witness, hw, rfl⟩
-    · exact (iterate_initialRow_accepted_iff M width hwidth steps _ hinput).mpr ⟨tape, hrun⟩
-
-def windowWidth (steps : Nat) (pfx : List Bool) (bound : Nat) : Nat :=
-  pfx.length + bound + 2 * steps + 1
-
-/-- A total, concrete CNF generator for bounded certificate verification. -/
-def compile (M : Machine) (steps : Nat) (pfx : List Bool) (bound : Nat) : SAT.CNF :=
-  formula M (windowWidth steps pfx bound) steps (by unfold windowWidth; omega)
-    pfx bound (by unfold windowWidth; omega)
-
-theorem compile_correct (M : Machine) (steps : Nat) (pfx : List Bool) (bound : Nat) :
-    SAT.Satisfiable (compile M steps pfx bound) ↔
-      ∃ witness : List Bool, witness.length ≤ bound ∧
-        ∃ tape, runInput M steps (pfx ++ witness) = some (true, tape) := by
-  apply formula_correct
-  unfold windowWidth
-  omega
-
-def reduceToSAT (M : Machine) (steps : Nat) (pfx : List Bool) (bound : Nat) : SAT.Word :=
-  SAT.encode (compile M steps pfx bound)
-
-theorem reduceToSAT_correct (M : Machine) (steps : Nat) (pfx : List Bool) (bound : Nat) :
-    SAT.SAT (reduceToSAT M steps pfx bound) ↔
-      ∃ witness : List Bool, witness.length ≤ bound ∧
-        ∃ tape, runInput M steps (pfx ++ witness) = some (true, tape) := by
-  rw [reduceToSAT, SAT.SAT_encode_iff, compile_correct]
-
-def reduceToThreeSAT (M : Machine) (steps : Nat) (pfx : List Bool) (bound : Nat) : SAT.Word :=
-  SAT.encode (ThreeSAT.toThreeCNF (compile M steps pfx bound))
-
-theorem reduceToThreeSAT_correct (M : Machine) (steps : Nat) (pfx : List Bool) (bound : Nat) :
-    SAT.ThreeSAT (reduceToThreeSAT M steps pfx bound) ↔
-      ∃ witness : List Bool, witness.length ≤ bound ∧
-        ∃ tape, runInput M steps (pfx ++ witness) = some (true, tape) := by
-  simp only [reduceToThreeSAT, SAT.ThreeSAT_encode_iff, ThreeSAT.toThreeCNF_three,
-    true_and, ThreeSAT.toThreeCNF_equisatisfiable, compile_correct]
-
-/-- The portion of the standard pair encoding that precedes its certificate. -/
-def verifierPrefix (input : Word) : Word :=
-  List.replicate input.length true ++ false :: input
-
-theorem verifierPrefix_append (input witness : Word) :
-    verifierPrefix input ++ witness = pairWords input witness := by
-  simp [verifierPrefix, pairWords, List.append_assoc]
-
-@[simp] theorem verifierPrefix_length (input : Word) :
-    (verifierPrefix input).length = 2 * input.length + 1 := by
-  simp [verifierPrefix]
-  omega
-
-def verifierSAT (M : Machine) (wc wk rc rk : Nat) (input : Word) : Word :=
-  reduceToSAT M (powerBound rc rk input.length) (verifierPrefix input)
-    (powerBound wc wk input.length)
-
-def verifierThreeSAT (M : Machine) (wc wk rc rk : Nat) (input : Word) : Word :=
-  reduceToThreeSAT M (powerBound rc rk input.length) (verifierPrefix input)
-    (powerBound wc wk input.length)
-
-theorem verifierSAT_correct (M : Machine) (wc wk rc rk : Nat) (input : Word) :
-    SAT.SAT (verifierSAT M wc wk rc rk input) ↔
-      ∃ witness : Word, witness.length ≤ powerBound wc wk input.length ∧
-        ∃ tape, runInput M (powerBound rc rk input.length)
-          (pairWords input witness) = some (true, tape) := by
-  simp only [verifierSAT, reduceToSAT_correct, verifierPrefix_append]
-
-theorem verifierThreeSAT_correct (M : Machine) (wc wk rc rk : Nat) (input : Word) :
-    SAT.ThreeSAT (verifierThreeSAT M wc wk rc rk input) ↔
-      ∃ witness : Word, witness.length ≤ powerBound wc wk input.length ∧
-        ∃ tape, runInput M (powerBound rc rk input.length)
-          (pairWords input witness) = some (true, tape) := by
-  simp only [verifierThreeSAT, reduceToThreeSAT_correct, verifierPrefix_append]
-
-/-- Every machine-based NP language has the correct SAT and 3-SAT instances
-under these explicit tableau generators. This is a semantic result; it does not
-claim polynomial-time reducibility before generator runtimes are proved. -/
-theorem inNP_semantic_reductions {L : Language} (hL : InNP L) :
-    ∃ M : Machine, ∃ wc wk rc rk,
-      (∀ input, L input ↔ SAT.SAT (verifierSAT M wc wk rc rk input)) ∧
-      (∀ input, L input ↔ SAT.ThreeSAT (verifierThreeSAT M wc wk rc rk input)) := by
-  obtain ⟨M, wc, wk, tc, tk, hclock⟩ := inNP_clocked hL
-  refine ⟨M, wc, wk, tc * (wc + 4) ^ tk, (wk + 1) * tk, ?_, ?_⟩
-  · intro input
-    exact (hclock input).trans (verifierSAT_correct M wc wk _ _ input).symm
-  · intro input
-    exact (hclock input).trans (verifierThreeSAT_correct M wc wk _ _ input).symm
-
-theorem transitionSystem_leaves_le (M : Machine) (width : Nat) (hwidth : 0 < width) :
-    Tableau.systemLeaves (transitionSystem M width hwidth) ≤
-      (2 * width + 1) * (M.states + 4) ^ 3 := by
-  have h := FiniteRows.sum_map_le_constant (List.finRange (2 * width + 1))
-    (fun i => (FiniteRows.transitionTree M width hwidth i).leaves) ((M.states + 4) ^ 3)
-    (fun i _ => FiniteRows.transitionTree_leaves_le M width hwidth i)
-  simpa [Tableau.systemLeaves, transitionSystem] using h
-
-end Complexity.CookLevin
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/InitialEmitter.lean` (module `CobhamLean.Vendor.Complexity.InitialEmitter`). Core-only source: compatibility preamble. 1 proof-step rewrite(s). -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/InitialEmitter.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-/-!
-First-order clause generation for the standard verifier input prefix and its
-bounded certificate. Input bits are inspected individually by `ifInput`.
--/
-
-@[expose] public section
-
-namespace Complexity.InitialEmitter
-
-open StackTableauEmitter
-
-set_option backward.isDefEq.respectTransparency false
-
-local instance {n : Nat} : Add (NumExpr n) := ⟨NumExpr.add⟩
-local instance {n : Nat} : Mul (NumExpr n) := ⟨NumExpr.mul⟩
-local instance {n : Nat} : Sub (NumExpr n) := ⟨NumExpr.sub⟩
-local instance {n k : Nat} : OfNat (NumExpr n) k := ⟨NumExpr.const k⟩
-
-def rightIndex {n : Nat} (width i : NumExpr n) : NumExpr n := width + i + 1
-
-def pin {n : Nat} (M : Machine) (slot : NumExpr n) (value : FiniteRows.Value M) :
-    ClauseProgram n := (ConstraintEmitter.Tree.value value).program slot
-
-def allow {n : Nat} (M : Machine) (slot : NumExpr n) : ClauseProgram n :=
-  ConstraintEmitter.sequence
-    (((List.finRange (M.states + 4)).filter (fun v => !(InitialWord.witnessValues M).contains v)).map
-      (fun v => .clause [ConstraintEmitter.negative (M.states + 3) slot v.val]))
-
-def rightCell {n : Nat} (M : Machine) (width inputLength bound i : NumExpr n) : ClauseProgram n :=
-  let slot := rightIndex width i
-  let blank := pin M slot (FiniteRows.symbolValue M .blank)
-  let zero := pin M slot (FiniteRows.symbolValue M (.bit false))
-  let one := pin M slot (FiniteRows.symbolValue M (.bit true))
-  .ifLe (i + 1) inputLength one
-    (.ifLe i inputLength zero
-      (.ifLe (i + 1) (2 * inputLength + 1)
-        (.ifInput (i - (inputLength + 1)) blank zero one)
-        (.ifLe (i + 1) (2 * inputLength + 1 + bound) (allow M slot) blank)))
-
-def blankCell {n : Nat} (M : Machine) (width inputLength bound i : NumExpr n) : ClauseProgram n :=
-  .ifLe (2 * inputLength + 1) i
-    (.ifLe (i + 2) (2 * inputLength + 1 + bound)
-      ((ConstraintEmitter.Tree.value (FiniteRows.symbolValue M .blank)).programWith
-        (rightIndex width (i + 1))
-        [ConstraintEmitter.negative (M.states + 3) (rightIndex width i)
-          (FiniteRows.symbolValue M .blank).val])
-      .skip)
-    .skip
-
-def program {n : Nat} (M : Machine) (width inputLength bound : NumExpr n) : ClauseProgram n :=
-  .seq (.seq (.seq (pin M 0 (FiniteRows.stateValue M M.start))
-    (.forDown width (pin M (.var 0 + 1) (FiniteRows.symbolValue M .blank))))
-    (.forDown width (rightCell M width.lift inputLength.lift bound.lift (.var 0))))
-    (.forDown width (blankCell M width.lift inputLength.lift bound.lift (.var 0)))
-
-theorem emit_pin {n m : Nat} (M : Machine) (slot : NumExpr n) (value : FiniteRows.Value M)
-    (input : Word) (env : Env n) (finiteSlot : Fin m) (hslot : slot.eval env = finiteSlot.val) :
-    (pin M slot value).emit input env =
-      (InitialWord.pin finiteSlot value).map CSPSAT.forbiddenClause := by
-  rw [pin, ConstraintEmitter.Tree.emit_program]
-  change (RawConstraint.Tree.value value).encode (slot.eval env) = _
-  rw [hslot]
-  exact RawConstraint.encode_ofTree_val (.value value) finiteSlot
-
-theorem emit_allow {n m : Nat} (M : Machine) (slot : NumExpr n)
-    (input : Word) (env : Env n) (finiteSlot : Fin m) (hslot : slot.eval env = finiteSlot.val) :
-    (allow M slot).emit input env =
-      (InitialWord.allow finiteSlot (InitialWord.witnessValues M)).map CSPSAT.forbiddenClause := by
-  simp [allow, ConstraintEmitter.emit_sequence, List.flatMap_map, ← List.map_eq_flatMap,
-    InitialWord.allow, List.map_map, CSPSAT.forbiddenClause, ConstraintEmitter.eval_negative,
-    hslot, RawConstraint.literal, CSPSAT.atomIndex]
-
-theorem prefix_before (input : Word) (i : Nat) (hi : i < input.length) :
-    ((CookLevin.verifierPrefix input).map Symbol.bit).getD i .blank = .bit true := by
-  simp only [CookLevin.verifierPrefix, List.map_append, List.map_replicate, List.map_cons]
-  rw [InitialWord.getD_append_left (by simpa using hi)]
-  simp [List.getD, hi]
-
-theorem prefix_separator (input : Word) :
-    ((CookLevin.verifierPrefix input).map Symbol.bit).getD input.length .blank = .bit false := by
-  simp only [CookLevin.verifierPrefix, List.map_append, List.map_replicate, List.map_cons]
-  rw [InitialWord.getD_append_right (by simp)]
-  simp
-
-theorem prefix_after (input : Word) (i : Nat) (hi : input.length < i) :
-    ((CookLevin.verifierPrefix input).map Symbol.bit).getD i .blank =
-      (input[i - (input.length + 1)]?.map Symbol.bit).getD .blank := by
-  simp only [CookLevin.verifierPrefix, List.map_append, List.map_replicate, List.map_cons]
-  rw [InitialWord.getD_append_right (by simp <;> omega)]
-  have heq : i - input.length = (i - (input.length + 1)) + 1 := by omega
-  simp only [List.length_replicate, heq, List.getD, List.getElem?_cons_succ, List.getElem?_map]
-
-theorem emit_input_pin {n : Nat} (M : Machine) (slot index : NumExpr n)
-    (input : Word) (env : Env n) :
-    (ClauseProgram.ifInput index (pin M slot (FiniteRows.symbolValue M .blank))
-      (pin M slot (FiniteRows.symbolValue M (.bit false)))
-      (pin M slot (FiniteRows.symbolValue M (.bit true)))).emit input env =
-      (pin M slot (FiniteRows.symbolValue M
-        ((input[index.eval env]?.map Symbol.bit).getD .blank))).emit input env := by
-  cases h : input[index.eval env]? with
-  | none => simp [ClauseProgram.emit, h]
-  | some b => cases b <;> simp [ClauseProgram.emit, h]
-
-theorem emit_rightCell {n W : Nat} (M : Machine) (width inputLength bound i : NumExpr n)
-    (input : Word) (env : Env n) (j : Fin W)
-    (hW : width.eval env = W) (hN : inputLength.eval env = input.length) (hi : i.eval env = j.val) :
-    (rightCell M width inputLength bound i).emit input env =
-      (InitialWord.rightCell M W (CookLevin.verifierPrefix input) (bound.eval env) j).map
-        CSPSAT.forbiddenClause := by
-  have hslot : (rightIndex width i).eval env = (FiniteRows.rightSlot W j).val := by
-    simp [rightIndex, NumExpr.eval, hW, hi, FiniteRows.rightSlot]
-  have hp (a : Symbol) := emit_pin M (rightIndex width i) (FiniteRows.symbolValue M a)
-    input env (FiniteRows.rightSlot W j) hslot
-  by_cases hfirst : j.val < input.length
-  · have ha : j.val + 1 ≤ input.length := by omega
-    have hb : j.val < 2 * input.length + 1 := by omega
-    simpa only [rightCell, ClauseProgram.emit, NumExpr.eval, hN, hi, ha,
-      InitialWord.rightCell, CookLevin.verifierPrefix_length, hb, ↓reduceIte, prefix_before input j.val hfirst]
-      using hp (.bit true)
-  · by_cases heq : j.val = input.length
-    · have ha : ¬ j.val + 1 ≤ input.length := by omega
-      have hb : j.val ≤ input.length := by omega
-      have hc : j.val < 2 * input.length + 1 := by omega
-      have hsep := prefix_separator input
-      have hsep' : ((CookLevin.verifierPrefix input).map Symbol.bit).getD j.val .blank = .bit false := by
-        simpa only [heq] using hsep
-      simpa only [rightCell, ClauseProgram.emit, NumExpr.eval, hN, hi, ha, hb, ↓reduceIte,
-        InitialWord.rightCell, CookLevin.verifierPrefix_length, hc, hsep']
-        using hp (.bit false)
-    · have ha : ¬ j.val + 1 ≤ input.length := by omega
-      have hb : ¬ j.val ≤ input.length := by omega
-      have hn : input.length < j.val := by omega
-      by_cases hprefix : j.val < 2 * input.length + 1
-      · have hc : j.val + 1 ≤ 2 * input.length + 1 := by omega
-        simp only [rightCell, ClauseProgram.emit, NumExpr.eval, hN, hi, ha, hb, hc,
-          ↓reduceIte, InitialWord.rightCell, CookLevin.verifierPrefix_length, hprefix,
-          prefix_after input j.val hn]
-        have hip := emit_input_pin M (rightIndex width i) (i - (inputLength + 1)) input env
-        have hx : (i - (inputLength + 1)).eval env = j.val - (input.length + 1) := by
-          change i.eval env - (inputLength.eval env + 1) = _
-          rw [hN, hi]
-        rw [hx] at hip
-        exact hip.trans (hp _)
-      · have hc : ¬ j.val + 1 ≤ 2 * input.length + 1 := by omega
-        by_cases hwitness : j.val < 2 * input.length + 1 + bound.eval env
-        · have hd : j.val + 1 ≤ 2 * input.length + 1 + bound.eval env := by omega
-          simpa only [rightCell, ClauseProgram.emit, NumExpr.eval, hN, hi, ha, hb, hc, hd,
-            InitialWord.rightCell, CookLevin.verifierPrefix_length, hprefix, hwitness, ↓reduceIte]
-            using emit_allow M (rightIndex width i) input env (FiniteRows.rightSlot W j) hslot
-        · have hd : ¬ j.val + 1 ≤ 2 * input.length + 1 + bound.eval env := by omega
-          simpa only [rightCell, ClauseProgram.emit, NumExpr.eval, hN, hi, ha, hb, hc, hd,
-            InitialWord.rightCell, CookLevin.verifierPrefix_length, hprefix, hwitness, ↓reduceIte]
-            using hp .blank
-
-theorem emit_guardPin {n m : Nat} (M : Machine) (slot target : NumExpr n)
-    (guardValue value : FiniteRows.Value M) (input : Word) (env : Env n)
-    (finiteSlot finiteTarget : Fin m)
-    (hslot : slot.eval env = finiteSlot.val) (htarget : target.eval env = finiteTarget.val) :
-    ((ConstraintEmitter.Tree.value value).programWith target
-      [ConstraintEmitter.negative (M.states + 3) slot guardValue.val]).emit input env =
-      (LocalConstraint.guard (finiteSlot, guardValue)
-        (InitialWord.pin finiteTarget value)).map CSPSAT.forbiddenClause := by
-  rw [ConstraintEmitter.Tree.emit_programWith]
-  have hg := RawConstraint.map_guard Fin.val (finiteSlot, guardValue)
-    (InitialWord.pin finiteTarget value)
-  change (LocalConstraint.guard (finiteSlot, guardValue) (InitialWord.pin finiteTarget value)).map
-      CSPSAT.forbiddenClause =
-    ((InitialWord.pin finiteTarget value).map CSPSAT.forbiddenClause).map
-      (List.cons (RawConstraint.literal (M.states + 3) finiteSlot.val guardValue.val)) at hg
-  rw [hg]
-  have hp := RawConstraint.encode_ofTree_val (LocalConstraint.Tree.value value) finiteTarget
-  change (RawConstraint.Tree.value value).encode finiteTarget.val =
-    (InitialWord.pin finiteTarget value).map CSPSAT.forbiddenClause at hp
-  rw [← hp]
-  simp [ConstraintEmitter.Tree.eval, htarget, hslot, RawConstraint.literal]
-
-theorem emit_blankCell {n W : Nat} (M : Machine) (width inputLength bound i : NumExpr n)
-    (input : Word) (env : Env n) (j : Fin W)
-    (hW : width.eval env = W) (hN : inputLength.eval env = input.length) (hi : i.eval env = j.val)
-    (fit : (CookLevin.verifierPrefix input).length + bound.eval env ≤ W) :
-    (blankCell M width inputLength bound i).emit input env =
-      (InitialWord.blankCell M W (CookLevin.verifierPrefix input) (bound.eval env) fit j).map
-        CSPSAT.forbiddenClause := by
-  by_cases hc : (CookLevin.verifierPrefix input).length ≤ j.val ∧
-      j.val + 1 < (CookLevin.verifierPrefix input).length + bound.eval env
-  · rw [InitialWord.blankCell, dite_eq_left hc]
-    have ha : 2 * input.length + 1 ≤ j.val := by simpa using hc.1
-    have hb : j.val + 2 ≤ 2 * input.length + 1 + bound.eval env := by
-      have h := hc.2
-      rw [CookLevin.verifierPrefix_length] at h
-      omega
-    have hj : j.val + 1 < W := by omega
-    have hs : (rightIndex width i).eval env = (FiniteRows.rightSlot W j).val := by
-      simp [rightIndex, NumExpr.eval, hW, hi, FiniteRows.rightSlot]
-    have ht : (rightIndex width (i + 1)).eval env =
-        (FiniteRows.rightSlot W ⟨j.val + 1, hj⟩).val := by
-      simp [rightIndex, NumExpr.eval, hW, hi, FiniteRows.rightSlot]
-    simpa only [blankCell, ClauseProgram.emit, NumExpr.eval, hN, hi, ha, hb, ↓reduceIte,
-      ] using
-      emit_guardPin M (rightIndex width i) (rightIndex width (i + 1))
-        (FiniteRows.symbolValue M .blank) (FiniteRows.symbolValue M .blank)
-        input env (FiniteRows.rightSlot W j) (FiniteRows.rightSlot W ⟨j.val + 1, hj⟩) hs ht
-  · rw [InitialWord.blankCell, dite_eq_right hc]
-    have hn : ¬ (2 * input.length + 1 ≤ j.val ∧
-        j.val + 2 ≤ 2 * input.length + 1 + bound.eval env) := by
-      simp only [CookLevin.verifierPrefix_length] at hc
-      omega
-    by_cases ha : 2 * input.length + 1 ≤ j.val
-    · have hb : ¬ j.val + 2 ≤ 2 * input.length + 1 + bound.eval env := by omega
-      simp [blankCell, ClauseProgram.emit, NumExpr.eval, hN, hi, ha, hb,
-        ClauseProgram.skip]
-    · simp [blankCell, ClauseProgram.emit, NumExpr.eval, hN, hi, ha,
-        ClauseProgram.skip]
-
-/-- The executable initial-row emitter gives precisely the verified initial
-constraints, up to the harmless reversal of the clauses from counted loops. -/
-theorem program_correct {n : Nat} (M : Machine) (width inputLength bound : NumExpr n)
-    (input : Word) (env : Env n) (hN : inputLength.eval env = input.length)
-    (fit : (CookLevin.verifierPrefix input).length + bound.eval env ≤ width.eval env) :
-    Equivalent ((program M width inputLength bound).emit input env)
-      ((InitialWord.problem M (width.eval env) (CookLevin.verifierPrefix input)
-        (bound.eval env) fit).map CSPSAT.forbiddenClause) := by
-  simp only [program, ClauseProgram.emit, InitialWord.problem, List.map_append,
-    List.map_flatMap]
-  apply Equivalent.append
-  · apply Equivalent.append
-    · apply Equivalent.append
-      · rw [emit_pin M 0 (FiniteRows.stateValue M M.start) input env
-          (FiniteRows.stateSlot (width.eval env)) rfl]
-        exact Equivalent.refl _
-      · apply equivalent_flatMap_finRange
-        intro j
-        have h := emit_pin M ((NumExpr.var 0 : NumExpr (n + 1)) + 1)
-          (FiniteRows.symbolValue M .blank) input (extend j.val env)
-          (FiniteRows.leftSlot (width.eval env) j) rfl
-        rw [h]
-        exact Equivalent.refl _
-    · apply equivalent_flatMap_finRange
-      intro j
-      have h := emit_rightCell M width.lift inputLength.lift bound.lift (.var 0)
-        input (extend j.val env) j
-        (NumExpr.eval_lift width j.val env)
-        ((NumExpr.eval_lift inputLength j.val env).trans hN) rfl
-      simp only [NumExpr.eval_lift] at h
-      rw [h]
-      exact Equivalent.refl _
-  · apply equivalent_flatMap_finRange
-    intro j
-    have fit' : (CookLevin.verifierPrefix input).length +
-        bound.lift.eval (extend j.val env) ≤ width.eval env := by simpa using fit
-    have h := emit_blankCell M width.lift inputLength.lift bound.lift (.var 0)
-      input (extend j.val env) j
-      (NumExpr.eval_lift width j.val env)
-      ((NumExpr.eval_lift inputLength j.val env).trans hN) rfl fit'
-    simp only [NumExpr.eval_lift] at h
-    rw [h]
-    exact Equivalent.refl _
-
-end Complexity.InitialEmitter
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/MachineEmitter.lean` (module `CobhamLean.Vendor.Complexity.MachineEmitter`). Core-only source: compatibility preamble. -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/MachineEmitter.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-/-!
-Uniform, first-order arithmetic templates for the concrete machine's local
-transition trees. The finite machine transition table is fixed at compile time;
-only width, time and cell indices vary with the input.
--/
-
-@[expose] public section
-
-namespace Complexity.MachineEmitter
-
-open StackTableauEmitter
-
-abbrev Expr := NumExpr
-abbrev CTree := ConstraintEmitter.Tree
-
-instance {n : Nat} : Add (Expr n) := ⟨NumExpr.add⟩
-instance {n : Nat} : Mul (Expr n) := ⟨NumExpr.mul⟩
-instance {n : Nat} : Sub (Expr n) := ⟨NumExpr.sub⟩
-instance {n k : Nat} : OfNat (Expr n) k := ⟨NumExpr.const k⟩
-
-def rowIndex {n : Nat} (width time slot : Expr n) : Expr n :=
-  time * (2 * width + 1) + slot
-
-def leftIndex {n : Nat} (width time i : Expr n) : Expr n :=
-  rowIndex width time (i + 1)
-
-def rightIndex {n : Nat} (width time i : Expr n) : Expr n :=
-  rowIndex width time (width + i + 1)
-
-def constant {n : Nat} (M : Machine) (a : Symbol) : CTree n (M.states + 3) :=
-  .value (FiniteRows.symbolValue M a)
-
-def leftTree {n : Nat} (M : Machine) (width time i : Expr n) : CTree n (M.states + 3) :=
-  .ifLe (i + 1) width (.query (leftIndex width time i) ConstraintEmitter.Tree.value) (constant M .blank)
-
-def rightTree {n : Nat} (M : Machine) (width time i : Expr n) : CTree n (M.states + 3) :=
-  .ifLe (i + 1) width (.query (rightIndex width time i) ConstraintEmitter.Tree.value) (constant M .blank)
-
-def leftAfter {n : Nat} (M : Machine) (width time i : Expr n) (a : Symbol) :
-    Move → CTree n (M.states + 3)
-  | .left => leftTree M width time (i + 1)
-  | .stay => leftTree M width time i
-  | .right => .ifLe i 0 (constant M a) (leftTree M width time (.pred i))
-
-def rightAfter {n : Nat} (M : Machine) (width time i : Expr n) (a : Symbol) :
-    Move → CTree n (M.states + 3)
-  | .left => .ifLe i 0 (leftTree M width time 0)
-      (.ifLe i 1 (constant M a) (rightTree M width time (.pred i)))
-  | .stay => .ifLe i 0 (constant M a) (rightTree M width time i)
-  | .right => rightTree M width time (i + 1)
-
-inductive Cell (n : Nat) where
-  | state
-  | left (index : Expr n)
-  | right (index : Expr n)
-
-def haltTree {n : Nat} (M : Machine) (width time : Expr n) (b : Bool) :
-    Cell n → CTree n (M.states + 3)
-  | .state => .value (FiniteRows.decisionValue M b)
-  | .left i => leftTree M width time i
-  | .right i => rightTree M width time i
-
-def instructionTree {n : Nat} (M : Machine) (width time : Expr n) :
-    Instruction (M.states + 1) → Cell n → CTree n (M.states + 3)
-  | .halt b, c => haltTree M width time b c
-  | .step _ _ q, .state => .value (FiniteRows.stateValue M q)
-  | .step a d _, .left i => leftAfter M width time i a d
-  | .step a d _, .right i => rightAfter M width time i a d
-
-def transitionTree {n : Nat} (M : Machine) (width time : Expr n) (c : Cell n) :
-    CTree n (M.states + 3) :=
-  .query (rowIndex width time 0) fun v =>
-    match FiniteRows.decodeControl M v with
-    | .halted b => haltTree M width time b c
-    | .running q => .query (rightIndex width time 0) fun scanned =>
-      instructionTree M width time (M.code q (FiniteRows.decodeSymbol M scanned)) c
-
-def Cell.Realizes {n width : Nat} (env : Env n) : Cell n → FiniteRows.Cell width → Prop
-  | .state, .state => True
-  | .left e, .left i => e.eval env = i.val
-  | .right e, .right i => e.eval env = i.val
-  | _, _ => False
-
-def rowMap (width time : Nat) (slot : FiniteRows.Slot width) : Nat :=
-  time * (2 * width + 1) + slot.val
-
-@[simp] theorem eval_rowIndex {n : Nat} (width time slot : Expr n) (env : Env n) :
-    (rowIndex width time slot).eval env =
-      time.eval env * (2 * width.eval env + 1) + slot.eval env := rfl
-
-@[simp] theorem eval_leftIndex {n : Nat} (width time i : Expr n) (env : Env n) :
-    (leftIndex width time i).eval env =
-      time.eval env * (2 * width.eval env + 1) + (i.eval env + 1) := rfl
-
-@[simp] theorem eval_rightIndex {n : Nat} (width time i : Expr n) (env : Env n) :
-    (rightIndex width time i).eval env =
-      time.eval env * (2 * width.eval env + 1) + (width.eval env + i.eval env + 1) := rfl
-
-theorem eval_leftTree {n : Nat} (M : Machine) (width time i : Expr n) (env : Env n) :
-    (leftTree M width time i).eval env =
-      RawConstraint.ofTree (rowMap (width.eval env) (time.eval env))
-        (FiniteRows.sourceTree M (width.eval env) (.left (i.eval env))) := by
-  by_cases hi : i.eval env < width.eval env
-  · have hle : i.eval env + 1 ≤ width.eval env := by omega
-    simp [leftTree, ConstraintEmitter.Tree.eval, NumExpr.eval, hle, FiniteRows.sourceTree,
-      hi, RawConstraint.ofTree, rowMap, FiniteRows.leftSlot]
-  · have hle : ¬ i.eval env + 1 ≤ width.eval env := by omega
-    simp [leftTree, ConstraintEmitter.Tree.eval, NumExpr.eval, hle, FiniteRows.sourceTree,
-      hi, RawConstraint.ofTree, constant]
-
-theorem eval_rightTree {n : Nat} (M : Machine) (width time i : Expr n) (env : Env n) :
-    (rightTree M width time i).eval env =
-      RawConstraint.ofTree (rowMap (width.eval env) (time.eval env))
-        (FiniteRows.sourceTree M (width.eval env) (.right (i.eval env))) := by
-  by_cases hi : i.eval env < width.eval env
-  · have hle : i.eval env + 1 ≤ width.eval env := by omega
-    simp [rightTree, ConstraintEmitter.Tree.eval, NumExpr.eval, hle, FiniteRows.sourceTree,
-      hi, RawConstraint.ofTree, rowMap, FiniteRows.rightSlot]
-  · have hle : ¬ i.eval env + 1 ≤ width.eval env := by omega
-    simp [rightTree, ConstraintEmitter.Tree.eval, NumExpr.eval, hle, FiniteRows.sourceTree,
-      hi, RawConstraint.ofTree, constant]
-
-theorem eval_leftAfter {n : Nat} (M : Machine) (width time i : Expr n)
-    (a : Symbol) (d : Move) (env : Env n) :
-    (leftAfter M width time i a d).eval env =
-      RawConstraint.ofTree (rowMap (width.eval env) (time.eval env))
-        (FiniteRows.sourceTree M (width.eval env) (FiniteRows.leftSource a d (i.eval env))) := by
-  cases d with
-  | stay => exact eval_leftTree M width time i env
-  | left => simpa only [leftAfter, NumExpr.eval, FiniteRows.leftSource] using
-      eval_leftTree M width time (i + 1) env
-  | right =>
-    cases he : i.eval env with
-    | zero => simp [leftAfter, ConstraintEmitter.Tree.eval, NumExpr.eval, he,
-        FiniteRows.leftSource, FiniteRows.sourceTree, constant, RawConstraint.ofTree]
-    | succ j =>
-      simp only [leftAfter, ConstraintEmitter.Tree.eval, NumExpr.eval, he]
-      simpa [NumExpr.eval, he, FiniteRows.leftSource] using
-        eval_leftTree M width time (.pred i) env
-
-theorem eval_rightAfter {n : Nat} (M : Machine) (width time i : Expr n)
-    (a : Symbol) (d : Move) (env : Env n) :
-    (rightAfter M width time i a d).eval env =
-      RawConstraint.ofTree (rowMap (width.eval env) (time.eval env))
-        (FiniteRows.sourceTree M (width.eval env) (FiniteRows.rightSource a d (i.eval env))) := by
-  cases d with
-  | right => simpa only [rightAfter, NumExpr.eval, FiniteRows.rightSource] using
-      eval_rightTree M width time (i + 1) env
-  | stay =>
-    cases he : i.eval env with
-    | zero => simp [rightAfter, ConstraintEmitter.Tree.eval, NumExpr.eval, he,
-        FiniteRows.rightSource, FiniteRows.sourceTree, constant, RawConstraint.ofTree]
-    | succ j =>
-      simp only [rightAfter, ConstraintEmitter.Tree.eval, NumExpr.eval, he]
-      simpa [he, FiniteRows.rightSource] using eval_rightTree M width time i env
-  | left =>
-    cases he : i.eval env with
-    | zero =>
-      simp only [rightAfter, ConstraintEmitter.Tree.eval, NumExpr.eval, he,
-        Nat.le_refl, ↓reduceIte, FiniteRows.rightSource]
-      exact eval_leftTree M width time 0 env
-    | succ j =>
+    | blank => cases j <;> simp [Tape.bits, List.range_succ_eq_map, isBitSym]
+    | sep => cases j <;> simp [Tape.bits, List.range_succ_eq_map, isBitSym]
+    | bit b =>
       cases j with
-      | zero => simp [rightAfter, ConstraintEmitter.Tree.eval, NumExpr.eval, he,
-          FiniteRows.rightSource, FiniteRows.sourceTree, constant, RawConstraint.ofTree]
+      | zero => cases b <;> simp [Tape.bits]
       | succ j =>
-        have hn : ¬ j + 1 + 1 ≤ 1 := by omega
-        simp only [rightAfter, ConstraintEmitter.Tree.eval, NumExpr.eval, he,
-          hn, ↓reduceIte]
-        simpa [NumExpr.eval, he, FiniteRows.rightSource] using
-          eval_rightTree M width time (.pred i) env
+        simp only [Tape.bits, List.getD_cons_succ, ih, List.range_succ_eq_map, List.all_cons,
+          List.all_map, Function.comp_def, List.getD_cons_zero, isBitSym, Bool.true_and,
+          List.getD_cons_succ]
 
-theorem eval_haltTree {n : Nat} (M : Machine) (width time : Expr n) (env : Env n)
-    (b : Bool) (cell : Cell n) (actual : FiniteRows.Cell (width.eval env))
-    (h : cell.Realizes env actual) :
-    (haltTree M width time b cell).eval env =
-      RawConstraint.ofTree (rowMap (width.eval env) (time.eval env))
-        (FiniteRows.haltTree M (width.eval env) b actual) := by
-  cases cell <;> cases actual <;> simp only [Cell.Realizes] at h
-  all_goals try contradiction
-  · rfl
-  · rename_i e i
-    simpa only [haltTree, FiniteRows.haltTree, h] using eval_leftTree M width time e env
-  · rename_i e i
-    simpa only [haltTree, FiniteRows.haltTree, h] using eval_rightTree M width time e env
+theorem bits_length_lt_iff (xs : List Symbol) (j : ℕ) :
+    j < (Tape.bits xs).length ↔
+      ((List.range (j + 1)).all (fun i => isBitSym (xs.getD i .blank))) = true := by
+  induction xs generalizing j with
+  | nil => simp [Tape.bits, List.range_succ_eq_map, isBitSym]
+  | cons a xs ih =>
+    cases a with
+    | blank => simp [Tape.bits, List.range_succ_eq_map, isBitSym]
+    | sep => simp [Tape.bits, List.range_succ_eq_map, isBitSym]
+    | bit b =>
+      cases j with
+      | zero => simp [Tape.bits, List.range_succ_eq_map, isBitSym]
+      | succ j =>
+        rw [List.range_succ_eq_map]
+        simp only [Tape.bits, List.length_cons, List.all_cons, List.all_map, Function.comp_def,
+          List.getD_cons_zero, List.getD_cons_succ]
+        rw [show isBitSym (.bit b) = true from rfl, Bool.true_and, ← ih j]
+        omega
 
-theorem eval_instructionTree {n : Nat} (M : Machine) (width time : Expr n)
-    (env : Env n) (instruction : Instruction (M.states + 1))
-    (cell : Cell n) (actual : FiniteRows.Cell (width.eval env))
-    (h : cell.Realizes env actual) :
-    (instructionTree M width time instruction cell).eval env =
-      RawConstraint.ofTree (rowMap (width.eval env) (time.eval env))
-        (FiniteRows.instructionTree M (width.eval env) instruction actual) := by
-  cases instruction with
-  | halt b => exact eval_haltTree M width time env b cell actual h
-  | step a d q =>
-    cases cell <;> cases actual <;> simp only [Cell.Realizes] at h
-    all_goals try contradiction
-    · rfl
-    · rename_i e i
-      simpa only [instructionTree, FiniteRows.instructionTree, h] using
-        eval_leftAfter M width time e a d env
-    · rename_i e i
-      simpa only [instructionTree, FiniteRows.instructionTree, h] using
-        eval_rightAfter M width time e a d env
+/-- The one-hot test "right cell `i` holds a bit". -/
+def isBitForm (w : ℕ) (i : Fin w) : BForm (Slot w × Value M) :=
+  .or (.var (rightSlot w i, symbolValue M (.bit false)))
+    (.var (rightSlot w i, symbolValue M (.bit true)))
 
-theorem eval_transitionTree {n : Nat} (M : Machine) (width time : Expr n)
-    (env : Env n) (hw : 0 < width.eval env)
-    (cell : Cell n) (actual : FiniteRows.Cell (width.eval env))
-    (h : cell.Realizes env actual) :
-    (transitionTree M width time cell).eval env =
-      RawConstraint.ofTree (rowMap (width.eval env) (time.eval env))
-        (FiniteRows.transitionTreeCell M (width.eval env) hw actual) := by
-  simp only [transitionTree, ConstraintEmitter.Tree.eval, FiniteRows.transitionTreeCell,
-    RawConstraint.ofTree]
-  congr 1
-  funext v
-  cases FiniteRows.decodeControl M v with
-  | halted b => exact eval_haltTree M width time env b cell actual h
-  | running q =>
-    simp only [ConstraintEmitter.Tree.eval, RawConstraint.ofTree]
+theorem isBitForm_eval (w : ℕ) (s : Status M) (i : Fin w) :
+    (isBitForm M w i).eval (oneHot (encode M w s)) = isBitSym (s.tape.right.getD i.val .blank) := by
+  simp only [isBitForm, BForm.eval, oneHot, encode_right]
+  cases h : s.tape.right.getD i.val .blank with
+  | blank => simp [symbolValue, isBitSym]
+  | sep => simp [symbolValue, isBitSym]
+  | bit b => cases b <;> simp [symbolValue, isBitSym]
+
+/-- The formula of output bit `j` on the final row. -/
+def outForm (w j : ℕ) : BForm (Slot w × Value M) :=
+  if h : j < w then
+    .and (BForm.bigAnd ((List.finRange j).map fun i => isBitForm M w ⟨i.val, by omega⟩))
+      (.var (rightSlot w ⟨j, h⟩, symbolValue M (.bit true)))
+  else .const false
+
+/-- The formula of output-length bit `j` (`j < |output|`) on the final row. -/
+def lenForm (w j : ℕ) : BForm (Slot w × Value M) :=
+  if h : j < w then
+    BForm.bigAnd ((List.finRange (j + 1)).map fun i => isBitForm M w ⟨i.val, by omega⟩)
+  else .const false
+
+theorem outForm_size_le (w j : ℕ) : (outForm M w j).size ≤ 2 * w + 1 := by
+  unfold outForm
+  split
+  · rename_i h
+    have hb := BForm.size_bigAnd_le ((List.finRange j).map fun i => isBitForm M w ⟨i.val, by omega⟩)
+      1 (by
+        intro φ hφ
+        simp only [List.mem_map, List.mem_finRange, true_and] at hφ
+        obtain ⟨i, rfl⟩ := hφ
+        simp [isBitForm, BForm.size])
+    simp only [List.length_map, List.length_finRange] at hb
+    simp only [BForm.size]
+    omega
+  · simp [BForm.size]
+
+theorem lenForm_size_le (w j : ℕ) : (lenForm M w j).size ≤ 2 * w + 1 := by
+  unfold lenForm
+  split
+  · rename_i h
+    have hb := BForm.size_bigAnd_le
+      ((List.finRange (j + 1)).map fun i => isBitForm M w ⟨i.val, by omega⟩) 1 (by
+        intro φ hφ
+        simp only [List.mem_map, List.mem_finRange, true_and] at hφ
+        obtain ⟨i, rfl⟩ := hφ
+        simp [isBitForm, BForm.size])
+    simp only [List.length_map, List.length_finRange] at hb
+    omega
+  · simp [BForm.size]
+
+theorem all_finRange_eq_all_range (j w : ℕ) (hj : j ≤ w) (p : ℕ → Bool) :
+    ((List.finRange j).map fun i : Fin j => (⟨i.val, by omega⟩ : Fin w)).all (fun i => p i.val) =
+      (List.range j).all p := by
+  rw [List.all_map]
+  apply Bool.eq_iff_iff.mpr
+  simp [List.all_eq_true, List.mem_range]
+  constructor
+  · intro h i hi
+    exact h ⟨i, hi⟩
+  · intro h i
+    exact h i.val i.isLt
+
+theorem outForm_eval (w j : ℕ) (s : Status M) (hr : s.tape.right.length = w) :
+    (outForm M w j).eval (oneHot (encode M w s)) = (s.tape.output).getD j false := by
+  unfold outForm
+  split
+  · rename_i h
+    simp only [BForm.eval, BForm.eval_bigAnd, Tape.output, bits_getD]
     congr 1
-    funext scanned
-    exact eval_instructionTree M width time env _ cell actual h
-
-def Cell.index {n : Nat} (width : Expr n) : Cell n → Expr n
-  | .state => 0
-  | .left i => i + 1
-  | .right i => width + i + 1
-
-theorem Cell.eval_index {n W : Nat} (width : Expr n) (env : Env n)
-    (hwidth : width.eval env = W) (cell : Cell n) (actual : FiniteRows.Cell W)
-    (h : cell.Realizes env actual) :
-    (cell.index width).eval env = actual.slot.val := by
-  cases cell <;> cases actual <;> simp only [Cell.Realizes] at h
-  all_goals try contradiction
-  · rfl
-  · simp [Cell.index, NumExpr.eval, FiniteRows.Cell.slot, FiniteRows.leftSlot, h]
-  · simp [Cell.index, NumExpr.eval, FiniteRows.Cell.slot, FiniteRows.rightSlot, h, hwidth]
-
-def transitionProgram {n : Nat} (M : Machine) (width time : Expr n) (cell : Cell n) :
-    ClauseProgram n :=
-  (transitionTree M width time cell).program
-    (rowIndex width (time + 1) (cell.index width))
-
-theorem emit_transitionProgram_raw {n : Nat} (M : Machine) (width time : Expr n)
-    (input : SAT.Word) (env : Env n) (hw : 0 < width.eval env)
-    (cell : Cell n) (actual : FiniteRows.Cell (width.eval env))
-    (h : cell.Realizes env actual) :
-    (transitionProgram M width time cell).emit input env =
-      (RawConstraint.ofTree (rowMap (width.eval env) (time.eval env))
-        (FiniteRows.transitionTreeCell M (width.eval env) hw actual)).encode
-          ((time.eval env + 1) * (2 * width.eval env + 1) + actual.slot.val) := by
-  rw [transitionProgram, ConstraintEmitter.Tree.emit_program,
-    eval_transitionTree M width time env hw cell actual h, eval_rowIndex,
-    Cell.eval_index width env rfl cell actual h]
-  rfl
-
-/-- Exact CNF emitted for one cell of one unrolled machine transition. -/
-theorem emit_transitionProgram {n T W : Nat} (M : Machine) (width time : Expr n)
-    (input : SAT.Word) (env : Env n) (hw : 0 < W) (hwidth : width.eval env = W)
-    (t : Fin T) (htime : time.eval env = t.val)
-    (cell : Cell n) (actual : FiniteRows.Cell W) (h : cell.Realizes env actual) :
-    (transitionProgram M width time cell).emit input env =
-      (((FiniteRows.transitionTreeCell M W hw actual).mapVars
-          (Tableau.cell t.castSucc)).encode (Tableau.cell t.succ actual.slot)).map
-        CSPSAT.forbiddenClause := by
-  subst W
-  rw [emit_transitionProgram_raw M width time input env hw cell actual h, htime]
-  change (RawConstraint.ofTree
-      (fun slot => (Tableau.cell t.castSucc slot).val)
-      (FiniteRows.transitionTreeCell M (width.eval env) hw actual)).encode
-        (Tableau.cell t.succ actual.slot).val = _
-  rw [← RawConstraint.ofTree_mapVars]
-  exact RawConstraint.encode_ofTree_val _ _
-
-end Complexity.MachineEmitter
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/EmitterTableauTools.lean` (module `CobhamLean.Vendor.Complexity.EmitterTableauTools`). Core-only source: compatibility preamble. -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/EmitterTableauTools.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-/-!
-Clause-order and reindexing lemmas for streaming computation-tableau generators.
--/
-
-@[expose] public section
-
-namespace Complexity.StackTableauEmitter
-
-open FiniteRows
-
-theorem equivalent_flatMap {α : Type} (xs : List α) (f g : α → SAT.CNF)
-    (h : ∀ x ∈ xs, Equivalent (f x) (g x)) :
-    Equivalent (xs.flatMap f) (xs.flatMap g) := by
-  intro a
-  simp only [CSPSAT.evalCNF_flatMap_iff]
-  constructor
-  · intro hf x hx
-    exact (h x hx a).mp (hf x hx)
-  · intro hg x hx
-    exact (h x hx a).mpr (hg x hx)
-
-theorem equivalent_cell_partition (width : Nat) (f : Slot width → SAT.CNF) :
-    Equivalent (f (stateSlot width) ++
-      (List.finRange width).flatMap (fun i => f (leftSlot width i)) ++
-      (List.finRange width).flatMap (fun i => f (rightSlot width i)))
-      ((List.finRange (2 * width + 1)).flatMap f) := by
-  apply equivalent_of_membership
-  intro clause
-  simp only [List.mem_append, List.mem_flatMap, List.mem_finRange, true_and]
-  constructor
-  · rintro ((h | ⟨i, hi⟩) | ⟨i, hi⟩)
-    · exact ⟨stateSlot width, h⟩
-    · exact ⟨leftSlot width i, hi⟩
-    · exact ⟨rightSlot width i, hi⟩
-  · rintro ⟨slot, h⟩
-    rcases slot_cases slot with rfl | ⟨i, rfl⟩ | ⟨i, rfl⟩
-    · exact Or.inl (Or.inl h)
-    · exact Or.inl (Or.inr ⟨i, h⟩)
-    · exact Or.inr ⟨i, h⟩
-
-theorem forbiddenClause_mapTuple {m n d : Nat} (f : Fin m → Fin n)
-    (tuple : CSPSAT.ForbiddenTuple m d) :
-    CSPSAT.forbiddenClause (Tableau.mapTuple f tuple) =
-      RawConstraint.clause (fun i => (f i).val) tuple := by
-  simp [CSPSAT.forbiddenClause, Tableau.mapTuple, RawConstraint.clause,
-    RawConstraint.literal, CSPSAT.atomIndex, List.map_map]
-
-theorem forbiddenClauses_mapInstance {m n d : Nat} (f : Fin m → Fin n)
-    (I : CSPSAT.Instance m d) :
-    (Tableau.mapInstance f I).map CSPSAT.forbiddenClause =
-      I.map (RawConstraint.clause (fun i => (f i).val)) := by
-  simp [Tableau.mapInstance, List.map_map, forbiddenClause_mapTuple]
-
-theorem forbiddenClauses_mapInstance_zero {w d : Nat} (T : Nat)
-    (I : CSPSAT.Instance (w + 1) d) :
-    (Tableau.mapInstance (Tableau.cell (T := T) (0 : Fin (T + 1))) I).map
-      CSPSAT.forbiddenClause = I.map CSPSAT.forbiddenClause := by
-  rw [forbiddenClauses_mapInstance]
-  simp only [Tableau.cell, Fin.val_zero, Nat.zero_mul, Nat.zero_add]
-  rfl
-
-theorem mapInstance_pin {m n d : Nat} (f : Fin m → Fin n)
-    (slot : Fin m) (value : Fin (d + 1)) :
-    Tableau.mapInstance f (InitialWord.pin slot value) = InitialWord.pin (f slot) value := by
-  simp [Tableau.mapInstance, Tableau.mapTuple, InitialWord.pin,
-    LocalConstraint.Tree.encode, List.map_map]
-
-end Complexity.StackTableauEmitter
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/TransitionEmitter.lean` (module `CobhamLean.Vendor.Complexity.TransitionEmitter`). Core-only source: compatibility preamble. -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/TransitionEmitter.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-/-!
-First-order programs emitting every local transition constraint of a bounded
-computation tableau. Descending loops only change clause order.
--/
-
-@[expose] public section
-
-namespace Complexity.TransitionEmitter
-
-open StackTableauEmitter
-
-def rowProgram {n : Nat} (M : Machine) (width time : NumExpr n) : ClauseProgram n :=
-  .seq (MachineEmitter.transitionProgram M width time .state)
-    (.seq
-      (.forDown width
-        (MachineEmitter.transitionProgram M width.lift time.lift (.left (.var 0))))
-      (.forDown width
-        (MachineEmitter.transitionProgram M width.lift time.lift (.right (.var 0)))))
-
-def program {n : Nat} (M : Machine) (width steps : NumExpr n) : ClauseProgram n :=
-  .forDown steps (rowProgram M width.lift (.var 0))
-
-theorem emit_rowProgram {n W T : Nat} (M : Machine) (width time : NumExpr n)
-    (input : SAT.Word) (env : Env n) (hw : 0 < W) (hwidth : width.eval env = W)
-    (t : Fin T) (htime : time.eval env = t.val) :
-    Equivalent ((rowProgram M width time).emit input env)
-      ((Tableau.transitionRow (FiniteRows.transitionTree M W hw) T t).map
-        CSPSAT.forbiddenClause) := by
-  let f : FiniteRows.Slot W → SAT.CNF := fun slot =>
-    (((FiniteRows.transitionTree M W hw slot).mapVars (Tableau.cell t.castSucc)).encode
-      (Tableau.cell t.succ slot)).map CSPSAT.forbiddenClause
-  have hcell {m : Nat} (width time : NumExpr m) (env : Env m)
-      (hwidth : width.eval env = W) (htime : time.eval env = t.val)
-      (cell : MachineEmitter.Cell m) (actual : FiniteRows.Cell W)
-      (h : cell.Realizes env actual) :
-      (MachineEmitter.transitionProgram M width time cell).emit input env =
-        f actual.slot := by
-    simpa only [f, FiniteRows.transitionTree, FiniteRows.coordinate_slot] using
-      MachineEmitter.emit_transitionProgram M width time input env hw hwidth t htime
-        cell actual h
-  have hstate : Equivalent
-      ((MachineEmitter.transitionProgram M width time .state).emit input env)
-      (f (FiniteRows.stateSlot W)) := by
-    rw [hcell width time env hwidth htime .state .state trivial]
-    exact Equivalent.refl _
-  have hleft : Equivalent
-      ((ClauseProgram.forDown width
-        (MachineEmitter.transitionProgram M width.lift time.lift (.left (.var 0)))).emit
-          input env)
-      ((List.finRange W).flatMap (fun i => f (FiniteRows.leftSlot W i))) := by
-    rw [ClauseProgram.emit_forDown, hwidth]
-    apply equivalent_flatMap_finRange
-    intro i
-    rw [hcell width.lift time.lift (extend i.val env)
-      ((NumExpr.eval_lift width i.val env).trans hwidth)
-      ((NumExpr.eval_lift time i.val env).trans htime) (.left (.var 0)) (.left i) rfl]
-    exact Equivalent.refl _
-  have hright : Equivalent
-      ((ClauseProgram.forDown width
-        (MachineEmitter.transitionProgram M width.lift time.lift (.right (.var 0)))).emit
-          input env)
-      ((List.finRange W).flatMap (fun i => f (FiniteRows.rightSlot W i))) := by
-    rw [ClauseProgram.emit_forDown, hwidth]
-    apply equivalent_flatMap_finRange
-    intro i
-    rw [hcell width.lift time.lift (extend i.val env)
-      ((NumExpr.eval_lift width i.val env).trans hwidth)
-      ((NumExpr.eval_lift time i.val env).trans htime) (.right (.var 0)) (.right i) rfl]
-    exact Equivalent.refl _
-  have hrows := hstate.append (hleft.append hright)
-  have hpartition := equivalent_cell_partition W f
-  simp only [rowProgram, ClauseProgram.emit_seq]
-  apply hrows.trans
-  simpa only [Tableau.transitionRow, List.map_flatMap, List.append_assoc, f] using hpartition
-
-theorem emit_program {n W T : Nat} (M : Machine) (width steps : NumExpr n)
-    (input : SAT.Word) (env : Env n) (hw : 0 < W)
-    (hwidth : width.eval env = W) (hsteps : steps.eval env = T) :
-    Equivalent ((program M width steps).emit input env)
-      ((Tableau.transitions (FiniteRows.transitionTree M W hw) T).map
-        CSPSAT.forbiddenClause) := by
-  simp only [program, ClauseProgram.emit_forDown, hsteps, Tableau.transitions,
-    List.map_flatMap]
-  apply equivalent_flatMap_finRange
-  intro t
-  exact emit_rowProgram M width.lift (.var 0) input (extend t.val env) hw
-    ((NumExpr.eval_lift width t.val env).trans hwidth) t rfl
-
-end Complexity.TransitionEmitter
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/FinalEmitter.lean` (module `CobhamLean.Vendor.Complexity.FinalEmitter`). Core-only source: compatibility preamble. -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/FinalEmitter.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-/-!
-First-order emission of the final accepting-control constraint.
--/
-
-@[expose] public section
-
-namespace Complexity.FinalEmitter
-
-open StackTableauEmitter
-
-def program {n : Nat} (M : Machine) (width steps : NumExpr n) : ClauseProgram n :=
-  (ConstraintEmitter.Tree.value (FiniteRows.decisionValue M true)).program
-    (MachineEmitter.rowIndex width steps (.const 0))
-
-theorem program_correct {n : Nat} (M : Machine) (width steps : NumExpr n)
-    (input : Word) (env : Env n) :
-    (program M width steps).emit input env =
-      (Tableau.mapInstance (Tableau.cell (Fin.last (steps.eval env)))
-        (CookLevin.accepting M (width.eval env))).map CSPSAT.forbiddenClause := by
-  rw [program, ConstraintEmitter.Tree.emit_program, CookLevin.accepting, mapInstance_pin]
-  simp only [ConstraintEmitter.Tree.eval, MachineEmitter.eval_rowIndex, NumExpr.eval]
-  exact RawConstraint.encode_ofTree_val
-    (LocalConstraint.Tree.value (FiniteRows.decisionValue M true))
-    (Tableau.cell (Fin.last (steps.eval env)) (FiniteRows.stateSlot (width.eval env)))
-
-end Complexity.FinalEmitter
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/CookLevinEmitter.lean` (module `CobhamLean.Vendor.Complexity.CookLevinEmitter`). Core-only source: compatibility preamble. -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/CookLevinEmitter.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-/-!
-A fixed first-order clause program for every polynomially clocked verifier.
-This assembles one-hot, initial, local-transition and accepting constraints.
-The immutable syntax is suitable for the verified finite-stack compiler.
--/
-
-@[expose] public section
-
-namespace Complexity.CookLevinEmitter
-
-open StackTableauEmitter
-
-def program {n : Nat} (M : Machine) (width inputLength bound steps : NumExpr n) :
-    ClauseProgram n :=
-  .seq (OneHotEmitter.program (M.states + 3) ((steps + 1) * (2 * width + 1)))
-    (.seq (InitialEmitter.program M width inputLength bound)
-      (.seq (TransitionEmitter.program M width steps) (FinalEmitter.program M width steps)))
-
-
-theorem program_correct {n : Nat} (M : Machine)
-    (width inputLength bound steps : NumExpr n) (input : Word) (env : Env n)
-    (hN : inputLength.eval env = input.length) (hw : 0 < width.eval env)
-    (fit : (CookLevin.verifierPrefix input).length + bound.eval env ≤ width.eval env) :
-    Equivalent ((program M width inputLength bound steps).emit input env)
-      (CookLevin.formula M (width.eval env) (steps.eval env) hw
-        (CookLevin.verifierPrefix input) (bound.eval env) fit) := by
-  have ho := OneHotEmitter.program_correct (M.states + 3)
-    ((steps + 1) * (2 * width + 1)) input env
-  have hi := InitialEmitter.program_correct M width inputLength bound input env hN fit
-  have ht := TransitionEmitter.emit_program M width steps input env hw rfl rfl
-  have hf : Equivalent ((FinalEmitter.program M width steps).emit input env)
-      ((Tableau.mapInstance (Tableau.cell (Fin.last (steps.eval env)))
-        (CookLevin.accepting M (width.eval env))).map CSPSAT.forbiddenClause) := by
-    rw [FinalEmitter.program_correct]
-    exact Equivalent.refl _
-  simpa only [program, ClauseProgram.emit_seq, NumExpr.eval, CookLevin.formula,
-    CSPSAT.encode, Tableau.problem, List.map_append, forbiddenClauses_mapInstance_zero,
-    CookLevin.transitionSystem] using ho.append (hi.append (ht.append hf))
-
-def powerExpr {n : Nat} (base : NumExpr n) : Nat → NumExpr n
-  | 0 => .const 1
-  | k + 1 => .mul (powerExpr base k) base
-
-@[simp] theorem eval_powerExpr {n : Nat} (base : NumExpr n) (k : Nat) (env : Env n) :
-    (powerExpr base k).eval env = base.eval env ^ k := by
-  induction k with
-  | zero => rfl
-  | succ k ih => simp [powerExpr, NumExpr.eval, Nat.pow_succ, ih]
-
-def boundExpr (coefficient exponent : Nat) : NumExpr 1 :=
-  .mul (.const coefficient) (powerExpr (.add (.var 0) (.const 1)) exponent)
-
-@[simp] theorem eval_boundExpr (coefficient exponent : Nat) (env : Env 1) :
-    (boundExpr coefficient exponent).eval env = powerBound coefficient exponent (env 0) := by
-  simp [boundExpr, NumExpr.eval, powerBound_eq]
-
-def widthExpr (wc wk rc rk : Nat) : NumExpr 1 :=
-  (2 * .var 0 + 1) + boundExpr wc wk + 2 * boundExpr rc rk + 1
-
-def verifierProgram (M : Machine) (wc wk rc rk : Nat) : ClauseProgram 1 :=
-  program M (widthExpr wc wk rc rk) (.var 0) (boundExpr wc wk) (boundExpr rc rk)
-
-def inputEnv (input : Word) : Env 1 := fun _ => input.length
-
-def verifierWord (M : Machine) (wc wk rc rk : Nat) (input : Word) : Word :=
-  SAT.encode ((verifierProgram M wc wk rc rk).emit input (inputEnv input))
-
-@[simp] theorem eval_widthExpr (wc wk rc rk : Nat) (input : Word) :
-    (widthExpr wc wk rc rk).eval (inputEnv input) =
-      CookLevin.windowWidth (powerBound rc rk input.length)
-        (CookLevin.verifierPrefix input) (powerBound wc wk input.length) := by
-  simp [widthExpr, NumExpr.eval, inputEnv, CookLevin.windowWidth]
-
-
-theorem verifierProgram_correct (M : Machine) (wc wk rc rk : Nat) (input : Word) :
-    Equivalent ((verifierProgram M wc wk rc rk).emit input (inputEnv input))
-      (CookLevin.compile M (powerBound rc rk input.length) (CookLevin.verifierPrefix input)
-        (powerBound wc wk input.length)) := by
-  have hw : 0 < (widthExpr wc wk rc rk).eval (inputEnv input) := by
-    rw [eval_widthExpr]
-    unfold CookLevin.windowWidth
-    omega
-  have hfit : (CookLevin.verifierPrefix input).length +
-      (boundExpr wc wk).eval (inputEnv input) ≤ (widthExpr wc wk rc rk).eval (inputEnv input) := by
-    simp only [eval_widthExpr, eval_boundExpr, inputEnv, CookLevin.windowWidth]
-    omega
-  have h := program_correct M (widthExpr wc wk rc rk) (.var 0) (boundExpr wc wk)
-    (boundExpr rc rk) input (inputEnv input) rfl hw hfit
-  simpa only [verifierProgram, eval_widthExpr, eval_boundExpr, inputEnv, CookLevin.compile] using h
-
-/-- The emitted instance is correct for the original bounded machine verifier.
-The emitter syntax is fixed by the machine and polynomial constants. -/
-theorem verifierWord_correct (M : Machine) (wc wk rc rk : Nat) (input : Word) :
-    SAT.SAT (verifierWord M wc wk rc rk input) ↔
-      ∃ witness : Word, witness.length ≤ powerBound wc wk input.length ∧
-        ∃ tape, runInput M (powerBound rc rk input.length)
-          (pairWords input witness) = some (true, tape) := by
-  rw [verifierWord, SAT.SAT_encode_iff,
-    (verifierProgram_correct M wc wk rc rk input).satisfiable_iff,
-    CookLevin.compile_correct]
-  simp only [CookLevin.verifierPrefix_append]
-
-/-- A concrete first-order emitter exists for each machine-defined NP language.
-Polynomial machine execution of this syntax is supplied by the compiler. -/
-theorem inNP_emitter {L : Language} (hL : InNP L) :
-    ∃ program : ClauseProgram 1, ∀ input,
-      L input ↔ SAT.SAT (SAT.encode (program.emit input (inputEnv input))) := by
-  obtain ⟨M, wc, wk, tc, tk, hclock⟩ := inNP_clocked hL
-  refine ⟨verifierProgram M wc wk (tc * (wc + 4) ^ tk) ((wk + 1) * tk), ?_⟩
-  intro input
-  exact (hclock input).trans (verifierWord_correct M wc wk _ _ input).symm
-
-end Complexity.CookLevinEmitter
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/StackTableauArithmetic.lean` (module `CobhamLean.Vendor.Complexity.StackTableauArithmetic`). Core-only source: compatibility preamble. -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/StackTableauArithmetic.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-/-!
-Finite stack programs for the arithmetic and serialization operations needed by
-the tableau generator. Costs count actual pop, push, jump, and halt instructions.
-Counters contain unary strings of true bits. No arithmetic operation is treated
-as a unit-cost instruction.
--/
-
-@[expose] public section
-
-namespace Complexity.StackTableauArithmetic
-
-open StackMachine (Registers set)
-open StackProgram StackWords
-
-abbrev AddLabel := Sum (Fin 4) (Fin 6)
-
-/-- Preserve the source while prepending one true bit per source bit. -/
-def addLength {k : Nat} (src dst scratch : Fin (k + 1)) : Program k AddLabel :=
-  seq (transfer src scratch) (scatter scratch src dst true true)
-
-def addEncoding : Encoding AddLabel := (Encoding.fin 3).sum (Encoding.fin 5)
-
-theorem exec_addLength {k : Nat} (src dst scratch : Fin (k + 1))
-    (hsd : src ≠ dst) (hst : src ≠ scratch) (hdt : dst ≠ scratch)
-    (r : Registers k) (hempty : r scratch = []) :
-    Exec (addLength src dst scratch) (.inl 0) r (5 * (r src).length + 4)
-      (true, set r dst (List.replicate (r src).length true ++ r dst)) := by
-  let r₁ := set (set r src []) scratch ((r src).reverse ++ r scratch)
-  let r₂ := set (set (set r₁ scratch []) src ((r₁ scratch).reverse ++ r₁ src)) dst
-    ((r₁ scratch).reverse.map (mapBit true true) ++ r₁ dst)
-  have ht : Exec (transfer src scratch) 0 r (2 * (r src).length + 2) (true, r₁) :=
-    exec_transfer src scratch hst r
-  have hs : Exec (scatter scratch src dst true true) 0 r₁
-      (3 * (r₁ scratch).length + 2) (true, r₂) :=
-    exec_scatter scratch src dst (Ne.symm hst) (Ne.symm hdt) hsd true true r₁
-  have he := exec_seq (transfer src scratch) (scatter scratch src dst true true) ht hs
-  have hout : r₂ = set r dst (List.replicate (r src).length true ++ r dst) := by
-    funext a
-    by_cases hd : a = dst
-    · subst a
-      simp [r₂, r₁, Ne.symm hsd, hst, hdt, hempty, map_ones]
-    · by_cases hsrc : a = src
-      · subst a
-        simp [r₂, r₁, hd, hst, hempty]
-      · by_cases hsc : a = scratch
-        · subst a
-          simp [r₂, hd, hsrc, hempty]
-        · simp [r₂, r₁, StackMachine.set, hd, hsrc, hsc]
-  have htime : 2 * (r src).length + 2 + (3 * (r₁ scratch).length + 2) =
-      5 * (r src).length + 4 := by
-    simp [r₁, hempty]
-    omega
-  rw [hout, htime] at he
-  exact he
-
-theorem exec_add {k : Nat} (src dst scratch : Fin (k + 1))
-    (hsd : src ≠ dst) (hst : src ≠ scratch) (hdt : dst ≠ scratch)
-    (r : Registers k) (hempty : r scratch = []) (n m : Nat)
-    (hsrc : r src = List.replicate n true) (hdst : r dst = List.replicate m true) :
-    Exec (addLength src dst scratch) (.inl 0) r (5 * n + 4)
-      (true, set r dst (List.replicate (n + m) true)) := by
-  simpa [hsrc, hdst] using
-    exec_addLength src dst scratch hsd hst hdt r hempty
-
-abbrev RepeatAddLabel := Sum Bool AddLabel
-
-def repeatAdd {k : Nat} (src dst counter scratch : Fin (k + 1)) :
-    Program k RepeatAddLabel := whileCounter counter (addLength src dst scratch)
-
-def repeatAddEncoding : Encoding RepeatAddLabel := Encoding.bool.sum addEncoding
-
-/-- Destructively consume the repetition counter, preserving the multiplicand
-and scratch, and add their product to the destination. -/
-theorem exec_repeatAdd {k : Nat} (src dst counter scratch : Fin (k + 1))
-    (hsd : src ≠ dst) (hst : src ≠ scratch) (hdt : dst ≠ scratch)
-    (hcs : counter ≠ src) (hcd : counter ≠ dst) (hct : counter ≠ scratch)
-    (m : Nat) (r : Registers k) (hcounter : r counter = List.replicate m true)
-    (hempty : r scratch = []) :
-    Exec (repeatAdd src dst counter scratch) (.inl false) r
-      (m * (5 * (r src).length + 5) + 2)
-      (true, set (set r counter []) dst
-        (List.replicate (m * (r src).length) true ++ r dst)) := by
-  induction m generalizing r with
-  | zero =>
-      have hout : set (set r counter []) dst (List.replicate (0 * (r src).length) true ++ r dst) = r := by
-        have hc : set r counter [] = r := by
-          have hz : r counter = [] := by simpa using hcounter
-          rw [← hz]
-          exact set_unchanged r counter
-        simp [hc]
-      rw [hout]
-      simpa [repeatAdd] using
-        exec_whileCounter_done counter (addLength src dst scratch) r (by simpa using hcounter)
-  | succ m ih =>
-      let r₁ := set r counter (List.replicate m true)
-      let r₂ := set r₁ dst (List.replicate (r₁ src).length true ++ r₁ dst)
-      have hr₁ : r₁ scratch = [] := by simp [r₁, Ne.symm hct, hempty]
-      have hb := exec_addLength src dst scratch hsd hst hdt r₁ hr₁
-      have hc₂ : r₂ counter = List.replicate m true := by simp [r₂, r₁, hcd]
-      have hs₂ : r₂ scratch = [] := by simp [r₂, r₁, Ne.symm hdt, Ne.symm hct, hempty]
-      have hrest := ih r₂ hc₂ hs₂
-      have hcons : r counter = true :: List.replicate m true := by
-        simpa only [List.replicate_succ] using hcounter
-      have he := exec_whileCounter_next counter (addLength src dst scratch) hcons hb hrest
-      have hout : set (set r₂ counter []) dst
-          (List.replicate (m * (r₂ src).length) true ++ r₂ dst) =
-          set (set r counter []) dst
-            (List.replicate ((m + 1) * (r src).length) true ++ r dst) := by
-        funext a
-        by_cases hd : a = dst
-        · subst a
-          simp [r₂, r₁, hsd, Ne.symm hcs, Ne.symm hcd, Nat.add_mul,
-            ← List.append_assoc]
-        · by_cases hc : a = counter
-          · subst a
-            simp [hd]
-          · simp [r₂, r₁, StackMachine.set, hd, hc]
-      have htime : 5 * (r₁ src).length + 4 + (m * (5 * (r₂ src).length + 5) + 2) + 1 =
-          (m + 1) * (5 * (r src).length + 5) + 2 := by
-        simp [r₂, r₁, hsd, Ne.symm hcs, Nat.add_mul]
-        omega
-      rw [hout, htime] at he
-      exact he
-
-abbrev MultiplyLabel := Sum Bool (Sum (Sum Bool (Sum (Fin 4) (Fin 6))) RepeatAddLabel)
-
-/-- Copy the multiplier into a loop counter, then perform counted unary adds. -/
-def multiply {k : Nat} (src factor dst counter scratch : Fin (k + 1)) :
-    Program k MultiplyLabel :=
-  seq (clear dst) (seq (copy factor counter scratch) (repeatAdd src dst counter scratch))
-
-def multiplyEncoding : Encoding MultiplyLabel :=
-  Encoding.bool.sum (copyMapEncoding.sum repeatAddEncoding)
-
-theorem exec_multiply {k : Nat} (src factor dst counter scratch : Fin (k + 1))
-    (hsd : src ≠ dst) (hst : src ≠ scratch) (hdt : dst ≠ scratch)
-    (hcs : counter ≠ src) (hcd : counter ≠ dst) (hct : counter ≠ scratch)
-    (hfc : factor ≠ counter) (hft : factor ≠ scratch) (hfd : factor ≠ dst)
-    (r : Registers k) (hempty : r scratch = []) (m : Nat)
-    (hfactor : r factor = List.replicate m true) :
-    Exec (multiply src factor dst counter scratch) (.inl false) r
-      ((r dst).length + (r counter).length + 5 * m +
-        m * (5 * (r src).length + 5) + 10)
-      (true, set (set r counter []) dst (List.replicate (m * (r src).length) true)) := by
-  let r₀ := set r dst []
-  let r₁ := set r₀ counter (r₀ factor)
-  have hclear := exec_clear dst r
-  have hs₀ : r₀ scratch = [] := by simp [r₀, Ne.symm hdt, hempty]
-  have hcopy := exec_copy factor counter scratch hfc hft hct r₀ hs₀
-  have hc₁ : r₁ counter = List.replicate m true := by simp [r₁, r₀, hfd, hfactor]
-  have hs₁ : r₁ scratch = [] := by simp [r₁, r₀, Ne.symm hct, Ne.symm hdt, hempty]
-  have hloop := exec_repeatAdd src dst counter scratch hsd hst hdt hcs hcd hct m r₁ hc₁ hs₁
-  have he := exec_seq (clear dst)
-    (seq (copy factor counter scratch) (repeatAdd src dst counter scratch)) hclear
-    (exec_seq (copy factor counter scratch) (repeatAdd src dst counter scratch) hcopy hloop)
-  have hout : set (set r₁ counter []) dst
-      (List.replicate (m * (r₁ src).length) true ++ r₁ dst) =
-      set (set r counter []) dst (List.replicate (m * (r src).length) true) := by
-    funext a
-    by_cases hd : a = dst
-    · subst a
-      simp [r₁, r₀, hsd, Ne.symm hcs, Ne.symm hcd]
-    · by_cases hc : a = counter
-      · subst a
-        simp [hd]
-      · simp [r₁, r₀, StackMachine.set, hd, hc]
-  have htime : (r dst).length + 2 +
-      ((r₀ counter).length + 5 * (r₀ factor).length + 6 +
-        (m * (5 * (r₁ src).length + 5) + 2)) =
-      (r dst).length + (r counter).length + 5 * m +
-        m * (5 * (r src).length + 5) + 10 := by
-    simp [r₁, r₀, hcd, hfd, hsd, Ne.symm hcs, hfactor]
-    omega
-  rw [hout, htime] at he
-  exact he
-
-/-- A coarse quadratic bound derived from the counted instruction execution. -/
-theorem multiply_cost_le (sourceLength multiplier destinationLength counterLength bound : Nat)
-    (hs : sourceLength ≤ bound) (hm : multiplier ≤ bound)
-    (hd : destinationLength ≤ bound) (hc : counterLength ≤ bound) :
-    destinationLength + counterLength + 5 * multiplier +
-      multiplier * (5 * sourceLength + 5) + 10 ≤
-      5 * bound * bound + 12 * bound + 10 := by
-  have hmul := Nat.mul_le_mul hm (show 5 * sourceLength + 5 ≤ 5 * bound + 5 by omega)
-  have heq : bound * (5 * bound + 5) = 5 * bound * bound + 5 * bound := by
-    simp [Nat.mul_add, Nat.mul_comm]
-  rw [heq] at hmul
-  omega
-
-theorem writeNat_eq_replicate (n : Nat) :
-    SAT.writeNat n = List.replicate n true ++ [false] := by
-  induction n with
-  | zero => rfl
-  | succ n ih => simp [SAT.writeNat, List.replicate_succ, ih]
-
-abbrev PrependNatLabel := Sum Bool AddLabel
-
-/-- Put a forward unary numeral in front of the current output. -/
-def prependNat {k : Nat} (number output scratch : Fin (k + 1)) : Program k PrependNatLabel :=
-  seq (push output false) (addLength number output scratch)
-
-def prependNatEncoding : Encoding PrependNatLabel := Encoding.bool.sum addEncoding
-
-theorem exec_prependNat {k : Nat} (number output scratch : Fin (k + 1))
-    (hno : number ≠ output) (hns : number ≠ scratch) (hos : output ≠ scratch)
-    (r : Registers k) (hempty : r scratch = []) :
-    Exec (prependNat number output scratch) (.inl false) r (5 * (r number).length + 6)
-      (true, set r output (SAT.writeNat (r number).length ++ r output)) := by
-  let r₁ := set r output (false :: r output)
-  have hs₁ : r₁ scratch = [] := by simp [r₁, Ne.symm hos, hempty]
-  have he := exec_seq (push output false) (addLength number output scratch)
-    (exec_push output false r) (exec_addLength number output scratch hno hns hos r₁ hs₁)
-  have htime : 2 + (5 * (r₁ number).length + 4) = 5 * (r number).length + 6 := by
-    simp [r₁, hno]
-    omega
-  rw [htime] at he
-  simpa [prependNat, r₁, hno, set_overwrite, writeNat_eq_replicate, List.append_assoc] using he
-
-abbrev PrependLiteralLabel := Sum PrependNatLabel Bool
-
-/-- Serialize a literal using its fixed sign and the length of a unary counter. -/
-def prependLiteral {k : Nat} (number output scratch : Fin (k + 1)) (sign : Bool) :
-    Program k PrependLiteralLabel :=
-  seq (prependNat number output scratch) (push output sign)
-
-def prependLiteralEncoding : Encoding PrependLiteralLabel := prependNatEncoding.sum Encoding.bool
-
-theorem exec_prependLiteral {k : Nat} (number output scratch : Fin (k + 1))
-    (hno : number ≠ output) (hns : number ≠ scratch) (hos : output ≠ scratch)
-    (sign : Bool) (r : Registers k) (hempty : r scratch = []) :
-    Exec (prependLiteral number output scratch sign) (.inl (.inl false)) r
-      (5 * (r number).length + 8)
-      (true, set r output (SAT.encodeLiteral ⟨(r number).length, sign⟩ ++ r output)) := by
-  have he := exec_seq (prependNat number output scratch) (push output sign)
-    (exec_prependNat number output scratch hno hns hos r hempty)
-    (exec_push output sign (set r output (SAT.writeNat (r number).length ++ r output)))
-  simpa [prependLiteral, SAT.encodeLiteral, set_overwrite, Nat.add_assoc] using he
-
-end Complexity.StackTableauArithmetic
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/StackTableauProgram.lean` (module `CobhamLean.Vendor.Complexity.StackTableauProgram`). Core-only source: compatibility preamble. -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/StackTableauProgram.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-/-!
-A finite syntax for tableau-generator programs. Each command compiles to a
-finite graph of elementary Boolean-stack instructions. The inductive execution
-judgments expose full register contents and count the real primitive costs.
-Arithmetic rules require distinct work registers and an empty scratch register;
-those are proof obligations of clients, not assumed global invariants.
--/
-
-@[expose] public section
-
-namespace Complexity.StackTableauProgram
-
-open StackMachine (Registers set)
-open StackProgram (Program Encoding)
-open StackTableauArithmetic
-
-/-- Run a test and enter the branch selected by its halting decision. -/
-def select {k : Nat} {A B C : Type} (test : Program k A) (yes : Program k B)
-    (no : Program k C) : Program k (Sum A (Sum B C)) where
-  start := .inl test.start
-  code := fun q => match q with
-    | .inl a => StackProgram.mapOp Sum.inl
-        (fun b => .goto (if b then .inr (.inl yes.start) else .inr (.inr no.start))) (test.code a)
-    | .inr (.inl b) => StackProgram.mapOp (fun x => .inr (.inl x)) StackProgram.Op.halt (yes.code b)
-    | .inr (.inr c) => StackProgram.mapOp (fun x => .inr (.inr x)) StackProgram.Op.halt (no.code c)
-
-theorem select_step_test {k : Nat} {A B C : Type} (test : Program k A)
-    (yes : Program k B) (no : Program k C) (a : A) (r : Registers k) :
-    StackProgram.step (select test yes no) (.inl a) r =
-      match StackProgram.step test a r with
-      | .inl (decision, out) =>
-          .inr ((if decision then .inr (.inl yes.start) else .inr (.inr no.start)), out)
-      | .inr (next, out) => .inr (.inl next, out) := by
-  cases hc : test.code a <;>
-    simp [StackProgram.step, select, StackProgram.mapOp, hc, StackProgram.branch_map]
-
-theorem exec_select_yes {k : Nat} {A B C : Type} (test : Program k A)
-    (yes : Program k B) (no : Program k C) {a r t middle s result}
-    (ht : StackProgram.Exec test a r t (true, middle))
-    (hy : StackProgram.Exec yes yes.start middle s result) :
-    StackProgram.Exec (select test yes no) (.inl a) r (t + s) result := by
-  apply StackProgram.exec_link test (select test yes no) Sum.inl ht
-  · intro a r a' r' hs
-    rw [select_step_test, hs]
-  · intro a r hs
-    apply StackProgram.Exec.next (q' := .inr (.inl yes.start)) (r' := middle)
-    · simp [select_step_test, hs]
-    · exact StackProgram.exec_embed yes (select test yes no)
-        (fun b => .inr (.inl b)) (by intro b; rfl) hy
-
-theorem exec_select_no {k : Nat} {A B C : Type} (test : Program k A)
-    (yes : Program k B) (no : Program k C) {a r t middle s result}
-    (ht : StackProgram.Exec test a r t (false, middle))
-    (hn : StackProgram.Exec no no.start middle s result) :
-    StackProgram.Exec (select test yes no) (.inl a) r (t + s) result := by
-  apply StackProgram.exec_link test (select test yes no) Sum.inl ht
-  · intro a r a' r' hs
-    rw [select_step_test, hs]
-  · intro a r hs
-    apply StackProgram.Exec.next (q' := .inr (.inr no.start)) (r' := middle)
-    · simp [select_step_test, hs]
-    · exact StackProgram.exec_embed no (select test yes no)
-        (fun c => .inr (.inr c)) (by intro c; rfl) hn
-
-inductive Command (k : Nat) where
-  | stop (decision : Bool)
-  | push (register : Fin (k + 1)) (bit : Bool)
-  | pop (register : Fin (k + 1))
-  | clear (register : Fin (k + 1))
-  | copy (src dst scratch : Fin (k + 1))
-  | length (src dst scratch : Fin (k + 1))
-  | add (src dst scratch : Fin (k + 1))
-  | multiply (src factor dst counter scratch : Fin (k + 1))
-  | prependNat (number output scratch : Fin (k + 1))
-  | prependLiteral (number output scratch : Fin (k + 1)) (sign : Bool)
-  | seq (first second : Command k)
-  | ifThenElse (test yes no : Command k)
-  | branch (register : Fin (k + 1)) (empty zero one : Command k)
-  | repeat (counter : Fin (k + 1)) (body : Command k)
-
-abbrev CopyLabel := Sum Bool (Sum (Fin 4) (Fin 6))
-
-def Label {k : Nat} : Command k → Type
-  | .stop _ => Unit
-  | .push _ _ => Bool
-  | .pop _ => Bool
-  | .clear _ => Bool
-  | .copy _ _ _ => CopyLabel
-  | .length _ _ _ => CopyLabel
-  | .add _ _ _ => AddLabel
-  | .multiply _ _ _ _ _ => MultiplyLabel
-  | .prependNat _ _ _ => PrependNatLabel
-  | .prependLiteral _ _ _ _ => PrependLiteralLabel
-  | .seq first second => Sum (Label first) (Label second)
-  | .ifThenElse test yes no => Sum (Label test) (Sum (Label yes) (Label no))
-  | .branch _ empty zero one => Sum Unit (Sum (Label empty) (Sum (Label zero) (Label one)))
-  | .repeat _ body => Sum Bool (Label body)
-
-def encoding {k : Nat} : (command : Command k) → Encoding (Label command)
-  | .stop _ => Encoding.unit
-  | .push _ _ => Encoding.bool
-  | .pop _ => Encoding.bool
-  | .clear _ => Encoding.bool
-  | .copy _ _ _ => StackWords.copyMapEncoding
-  | .length _ _ _ => StackWords.copyMapEncoding
-  | .add _ _ _ => addEncoding
-  | .multiply _ _ _ _ _ => multiplyEncoding
-  | .prependNat _ _ _ => prependNatEncoding
-  | .prependLiteral _ _ _ _ => prependLiteralEncoding
-  | .seq first second => (encoding first).sum (encoding second)
-  | .ifThenElse test yes no => (encoding test).sum ((encoding yes).sum (encoding no))
-  | .branch _ empty zero one =>
-      Encoding.unit.sum ((encoding empty).sum ((encoding zero).sum (encoding one)))
-  | .repeat _ body => Encoding.bool.sum (encoding body)
-
-def compile {k : Nat} : (command : Command k) → Program k (Label command)
-  | .stop b => StackProgram.stop k b
-  | .push j b => StackProgram.push j b
-  | .pop j => StackProgram.pop j
-  | .clear j => StackWords.clear j
-  | .copy src dst scratch => StackWords.copy src dst scratch
-  | .length src dst scratch => StackWords.length src dst scratch
-  | .add src dst scratch => addLength src dst scratch
-  | .multiply src factor dst counter scratch => multiply src factor dst counter scratch
-  | .prependNat number output scratch => prependNat number output scratch
-  | .prependLiteral number output scratch sign => prependLiteral number output scratch sign
-  | .seq first second => StackProgram.seq (compile first) (compile second)
-  | .ifThenElse test yes no => select (compile test) (compile yes) (compile no)
-  | .branch j empty zero one => StackProgram.peekCase j (compile empty) (compile zero) (compile one)
-  | .repeat j body => StackProgram.whileCounter j (compile body)
-
-/-- The executable finite-control stack machine for this syntax. -/
-def machine {k : Nat} (command : Command k) : StackMachine.Machine :=
-  StackProgram.compile (compile command) (encoding command)
-
-inductive Exec {k : Nat} : Command k → Registers k → Nat → (Bool × Registers k) → Prop where
-  | stop (b : Bool) (r : Registers k) : Exec (.stop b) r 1 (b, r)
-  | push (j : Fin (k + 1)) (b : Bool) (r : Registers k) :
-      Exec (.push j b) r 2 (true, set r j (b :: r j))
-  | pop (j : Fin (k + 1)) (r : Registers k) :
-      Exec (.pop j) r 2 (true, set r j (r j).tail)
-  | clear (j : Fin (k + 1)) (r : Registers k) :
-      Exec (.clear j) r ((r j).length + 2) (true, set r j [])
-  | copy {src dst scratch : Fin (k + 1)} {r : Registers k}
-      (hsd : src ≠ dst) (hst : src ≠ scratch) (hdt : dst ≠ scratch) (hs : r scratch = []) :
-      Exec (.copy src dst scratch) r ((r dst).length + 5 * (r src).length + 6)
-        (true, set r dst (r src))
-  | length {src dst scratch : Fin (k + 1)} {r : Registers k}
-      (hsd : src ≠ dst) (hst : src ≠ scratch) (hdt : dst ≠ scratch) (hs : r scratch = []) :
-      Exec (.length src dst scratch) r ((r dst).length + 5 * (r src).length + 6)
-        (true, set r dst (List.replicate (r src).length true))
-  | add {src dst scratch : Fin (k + 1)} {r : Registers k}
-      (hsd : src ≠ dst) (hst : src ≠ scratch) (hdt : dst ≠ scratch) (hs : r scratch = []) :
-      Exec (.add src dst scratch) r (5 * (r src).length + 4)
-        (true, set r dst (List.replicate (r src).length true ++ r dst))
-  | multiply {src factor dst counter scratch : Fin (k + 1)} {r : Registers k} {m : Nat}
-      (hsd : src ≠ dst) (hst : src ≠ scratch) (hdt : dst ≠ scratch)
-      (hcs : counter ≠ src) (hcd : counter ≠ dst) (hct : counter ≠ scratch)
-      (hfc : factor ≠ counter) (hft : factor ≠ scratch) (hfd : factor ≠ dst)
-      (hs : r scratch = []) (hm : r factor = List.replicate m true) :
-      Exec (.multiply src factor dst counter scratch) r
-        ((r dst).length + (r counter).length + 5 * m + m * (5 * (r src).length + 5) + 10)
-        (true, set (set r counter []) dst (List.replicate (m * (r src).length) true))
-  | prependNat {number output scratch : Fin (k + 1)} {r : Registers k}
-      (hno : number ≠ output) (hns : number ≠ scratch) (hos : output ≠ scratch)
-      (hs : r scratch = []) :
-      Exec (.prependNat number output scratch) r (5 * (r number).length + 6)
-        (true, set r output (SAT.writeNat (r number).length ++ r output))
-  | prependLiteral {number output scratch : Fin (k + 1)} {sign : Bool} {r : Registers k}
-      (hno : number ≠ output) (hns : number ≠ scratch) (hos : output ≠ scratch)
-      (hs : r scratch = []) :
-      Exec (.prependLiteral number output scratch sign) r (5 * (r number).length + 8)
-        (true, set r output (SAT.encodeLiteral ⟨(r number).length, sign⟩ ++ r output))
-  | seq {first second : Command k} {r middle : Registers k} {t s : Nat} {result}
-      (hfirst : Exec first r t (true, middle)) (hsecond : Exec second middle s result) :
-      Exec (.seq first second) r (t + s) result
-  | seqFailure {first second : Command k} {r out : Registers k} {t : Nat}
-      (hfirst : Exec first r t (false, out)) :
-      Exec (.seq first second) r t (false, out)
-  | ifTrue {test yes no : Command k} {r middle : Registers k} {t s : Nat} {result}
-      (htest : Exec test r t (true, middle)) (hyes : Exec yes middle s result) :
-      Exec (.ifThenElse test yes no) r (t + s) result
-  | ifFalse {test yes no : Command k} {r middle : Registers k} {t s : Nat} {result}
-      (htest : Exec test r t (false, middle)) (hno : Exec no middle s result) :
-      Exec (.ifThenElse test yes no) r (t + s) result
-  | branchEmpty {j : Fin (k + 1)} {empty zero one : Command k} {r : Registers k} {t : Nat} {result}
-      (hr : r j = []) (h : Exec empty r t result) :
-      Exec (.branch j empty zero one) r (t + 1) result
-  | branchZero {j : Fin (k + 1)} {empty zero one : Command k} {r : Registers k} {tail}
-      {t : Nat} {result} (hr : r j = false :: tail) (h : Exec zero r t result) :
-      Exec (.branch j empty zero one) r (t + 1) result
-  | branchOne {j : Fin (k + 1)} {empty zero one : Command k} {r : Registers k} {tail}
-      {t : Nat} {result} (hr : r j = true :: tail) (h : Exec one r t result) :
-      Exec (.branch j empty zero one) r (t + 1) result
-  | repeatDone {j : Fin (k + 1)} {body : Command k} {r : Registers k} (hr : r j = []) :
-      Exec (.repeat j body) r 2 (true, r)
-  | repeatNext {j : Fin (k + 1)} {body : Command k} {r middle : Registers k} {b tail t s result}
-      (hr : r j = b :: tail) (hb : Exec body (set r j tail) t (true, middle))
-      (hrest : Exec (.repeat j body) middle s result) :
-      Exec (.repeat j body) r (t + s + 1) result
-  | repeatFailure {j : Fin (k + 1)} {body : Command k} {r out : Registers k} {b tail t}
-      (hr : r j = b :: tail) (hb : Exec body (set r j tail) t (false, out)) :
-      Exec (.repeat j body) r (t + 1) (false, out)
-
-/-- Every counted high-level execution expands into the same number of actual
-elementary stack instructions. There is no uninterpreted operation or cost. -/
-theorem Exec.compile {k : Nat} {command : Command k} {r : Registers k} {time result}
-    (h : Exec command r time result) :
-    StackProgram.Exec (compile command) (compile command).start r time result := by
-  induction h with
-  | stop b r => exact StackProgram.exec_stop k b r
-  | push j b r => exact StackProgram.exec_push j b r
-  | pop j r => exact StackProgram.exec_pop j r
-  | clear j r => exact StackWords.exec_clear j r
-  | copy hsd hst hdt hs => exact StackWords.exec_copy _ _ _ hsd hst hdt _ hs
-  | length hsd hst hdt hs => exact StackWords.exec_length _ _ _ hsd hst hdt _ hs
-  | add hsd hst hdt hs => exact exec_addLength _ _ _ hsd hst hdt _ hs
-  | multiply hsd hst hdt hcs hcd hct hfc hft hfd hs hm =>
-      exact exec_multiply _ _ _ _ _ hsd hst hdt hcs hcd hct hfc hft hfd _ hs _ hm
-  | prependNat hno hns hos hs => exact exec_prependNat _ _ _ hno hns hos _ hs
-  | prependLiteral hno hns hos hs => exact exec_prependLiteral _ _ _ hno hns hos _ _ hs
-  | seq _ _ ihfirst ihsecond => exact StackProgram.exec_seq _ _ ihfirst ihsecond
-  | seqFailure _ ihfirst => exact StackProgram.exec_seq_failure _ _ ihfirst
-  | ifTrue _ _ ihtest ihyes => exact exec_select_yes _ _ _ ihtest ihyes
-  | ifFalse _ _ ihtest ihno => exact exec_select_no _ _ _ ihtest ihno
-  | branchEmpty hr _ ih => exact StackProgram.exec_peekCase_empty _ _ _ _ hr ih
-  | branchZero hr _ ih => exact StackProgram.exec_peekCase_zero _ _ _ _ hr ih
-  | branchOne hr _ ih => exact StackProgram.exec_peekCase_one _ _ _ _ hr ih
-  | repeatDone hr => exact StackProgram.exec_whileCounter_done _ _ _ hr
-  | repeatNext hr _ _ ihbody ihrest => exact StackProgram.exec_whileCounter_next _ _ hr ihbody ihrest
-  | repeatFailure hr _ ihbody => exact StackProgram.exec_whileCounter_failure _ _ hr ihbody
-
-theorem Exec.machine_run {k : Nat} {command : Command k} {r : Registers k} {time result}
-    (h : Exec command r time result) :
-    StackMachine.run (machine command) time ⟨(machine command).start, r⟩ = some result :=
-  StackProgram.compile_exec (encoding command) h.compile
-
-end Complexity.StackTableauProgram
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/StackTableauEmitterCompile.lean` (module `CobhamLean.Vendor.Complexity.StackTableauEmitterCompile`). Core-only source: compatibility preamble. 1 proof-step rewrite(s). -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/StackTableauEmitterCompile.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-/-!
-A concrete finite-stack compiler for the clause-emitter language. Every numeric
-operation expands into stack-cell operations; loop counters are unary stacks.
-There is no instruction that evaluates an arbitrary Lean function. Registers
-are allocated from a statically bounded suffix. The execution lemmas below
-establish costs and effects of the compiler's elementary combinators.
--/
-
-@[expose] public section
-
-namespace Complexity.StackTableauEmitterCompile
-
-open StackTableauEmitter
-open StackTableauProgram (Command Exec)
-open StackMachine (Registers)
-
-/-- A total address constructor. Compiler allocations stay below `k + 1`, so
-its remainder operation does not identify any allocated addresses. -/
-def register (k index : Nat) : Fin (k + 1) := ⟨index % (k + 1), Nat.mod_lt _ (by omega)⟩
-
-theorem register_val {k index : Nat} (h : index < k + 1) :
-    (register k index).val = index := Nat.mod_eq_of_lt h
-
-theorem register_ne {k a b : Nat} (ha : a < k + 1) (hb : b < k + 1) (hab : a ≠ b) :
-    register k a ≠ register k b := by
-  intro h
-  have heq := congrArg Fin.val h
-  simp only [register_val ha, register_val hb] at heq
-  exact hab heq
-
-/-- A fixed numeral is compiled into a finite sequence of pushes. -/
-def pushTrue {k : Nat} (dst : Fin (k + 1)) : Nat → Command k
-  | 0 => .stop true
-  | n + 1 => .seq (.push dst true) (pushTrue dst n)
-
-/-- Clear a register and write a fixed unary numeral. -/
-def constant {k : Nat} (dst : Fin (k + 1)) (n : Nat) : Command k :=
-  .seq (.clear dst) (pushTrue dst n)
-
-/-- Pop one destination cell per counter cell, saturating at the empty word. -/
-def subtractCounter {k : Nat} (counter dst : Fin (k + 1)) : Command k :=
-  .repeat counter (.pop dst)
-
-/-- Expression scratch-register demand, excluding its destination and the two
-shared arithmetic work registers. -/
-def numSpace {n : Nat} : NumExpr n → Nat
-  | .var _ => 0
-  | .const _ => 0
-  | .add left right | .mul left right | .sub left right =>
-      2 + max (numSpace left) (numSpace right)
-  | .pred value => numSpace value
-
-/-- Compile one expression; `dst` is outside the fresh suffix beginning at
-`base`. Registers 3 and 4 are reserved scratch and arithmetic counter. -/
-def compileNum {k n : Nat} (env : Fin n → Fin (k + 1))
-    (dst : Fin (k + 1)) (base : Nat) : NumExpr n → Command k
-  | .var index => .copy (env index) dst (register k 3)
-  | .const value => constant dst value
-  | .add left right =>
-      .seq (compileNum env (register k base) (base + 2) left)
-        (.seq (compileNum env (register k (base + 1)) (base + 2) right)
-          (.seq (.copy (register k base) dst (register k 3))
-            (.add (register k (base + 1)) dst (register k 3))))
-  | .mul left right =>
-      .seq (compileNum env (register k base) (base + 2) left)
-        (.seq (compileNum env (register k (base + 1)) (base + 2) right)
-          (.multiply (register k base) (register k (base + 1)) dst (register k 4) (register k 3)))
-  | .sub left right =>
-      .seq (compileNum env (register k base) (base + 2) left)
-        (.seq (compileNum env (register k (base + 1)) (base + 2) right)
-          (.seq (.copy (register k base) dst (register k 3))
-            (.seq (.copy (register k (base + 1)) (register k 4) (register k 3))
-              (subtractCounter (register k 4) dst))))
-  | .pred value => .seq (compileNum env dst base value) (.pop dst)
-
-/-- Workspace for a literal list; every literal reuses the same expression
-workspace after its number has been serialized. -/
-def literalSpace {n : Nat} : List (LiteralExpr n) → Nat
-  | [] => 1
-  | literal :: rest => max (1 + numSpace literal.index) (literalSpace rest)
-
-/-- Emit the tail first, then prepend the head, preserving the source order. -/
-def compileLiterals {k n : Nat} (env : Fin n → Fin (k + 1))
-    (base : Nat) : List (LiteralExpr n) → Command k
-  | [] => .stop true
-  | literal :: rest =>
-      .seq (compileLiterals env base rest)
-        (.seq (compileNum env (register k base) (base + 1) literal.index)
-          (.prependLiteral (register k base) (register k 0) (register k 3) literal.positive))
-
-def programSpace {n : Nat} : ClauseProgram n → Nat
-  | .clause literals => literalSpace literals
-  | .seq first second => max (programSpace first) (programSpace second)
-  | .forDown bound body => 2 + max (numSpace bound) (programSpace body)
-  | .ifLe left right yes no =>
-      2 + max (max (numSpace left) (numSpace right)) (max (programSpace yes) (programSpace no))
-  | .ifInput index empty zero one =>
-      2 + max (numSpace index) (max (programSpace empty) (max (programSpace zero) (programSpace one)))
-
-/-- Compile clauses by prepending their bytes. Every emitted clause increments
-the actual header counter in register 2. -/
-def compileBody {k n : Nat} (env : Fin n → Fin (k + 1))
-    (base : Nat) (program : ClauseProgram n) : Command k :=
-  match program with
-  | .clause literals =>
-      .seq (compileLiterals env base literals)
-        (.seq (constant (register k base) literals.length)
-          (.seq (.prependNat (register k base) (register k 0) (register k 3))
-            (.push (register k 2) true)))
-  | .seq first second => .seq (compileBody env base second) (compileBody env base first)
-  | .forDown bound body =>
-      .seq (compileNum env (register k base) (base + 2) bound)
-        (.seq (constant (register k (base + 1)) 0)
-          (.repeat (register k base)
-            (.seq (compileBody (Fin.cases (register k (base + 1)) env) (base + 2) body)
-              (.push (register k (base + 1)) true))))
-  | .ifLe left right yes no =>
-      .seq (compileNum env (register k base) (base + 2) left)
-        (.seq (compileNum env (register k (base + 1)) (base + 2) right)
-          (.seq (subtractCounter (register k (base + 1)) (register k base))
-            (.branch (register k base) (compileBody env (base + 2) yes)
-              (compileBody env (base + 2) no) (compileBody env (base + 2) no))))
-  | .ifInput index empty zero one =>
-      .seq (compileNum env (register k base) (base + 2) index)
-        (.seq (.copy (register k 1) (register k (base + 1)) (register k 3))
-          (.seq (subtractCounter (register k base) (register k (base + 1)))
-            (.branch (register k (base + 1)) (compileBody env (base + 2) empty)
-              (compileBody env (base + 2) zero) (compileBody env (base + 2) one))))
-
-/-- Closed input-indexed emitters receive input length as their sole numeric
-parameter. Register zero starts with the input, as required by StackMachine. -/
-def command (program : ClauseProgram 1) : Command (6 + programSpace program) :=
-  let k := 6 + programSpace program
-  .seq (.copy (register k 0) (register k 1) (register k 3))
-    (.seq (.clear (register k 0))
-      (.seq (.length (register k 1) (register k 5) (register k 3))
-        (.seq (compileBody (fun _ => register k 5) 6 program)
-          (.prependNat (register k 2) (register k 0) (register k 3)))))
-
-/-- The resulting machine has a fixed finite number of states and stacks for
-each fixed emitter syntax. Its instruction set is entirely elementary. -/
-def machine (program : ClauseProgram 1) : StackMachine.Machine :=
-  StackTableauProgram.machine (command program)
-
-theorem exec_pushTrue {k : Nat} (dst : Fin (k + 1)) (n : Nat) (r : Registers k) :
-    Exec (pushTrue dst n) r (2 * n + 1)
-      (true, StackMachine.set r dst (List.replicate n true ++ r dst)) := by
-  induction n generalizing r with
-  | zero => simpa [pushTrue] using Exec.stop true r
-  | succ n ih =>
-      have h := Exec.seq (Exec.push dst true r) (ih (StackMachine.set r dst (true :: r dst)))
-      simpa [pushTrue, List.replicate_succ', List.append_assoc,
-        Nat.mul_add, Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using h
-
-theorem exec_constant {k : Nat} (dst : Fin (k + 1)) (n : Nat) (r : Registers k) :
-    Exec (constant dst n) r ((r dst).length + 2 * n + 3)
-      (true, StackMachine.set r dst (List.replicate n true)) := by
-  have h := Exec.seq (Exec.clear dst r) (exec_pushTrue dst n (StackMachine.set r dst []))
-  have ht : (r dst).length + 2 + (2 * n + 1) = (r dst).length + 2 * n + 3 := by omega
-  rw [ht] at h
-  simpa [constant] using h
-
-theorem exec_subtractCounter {k : Nat} (counter dst : Fin (k + 1))
-    (hcd : counter ≠ dst) (n : Nat) (r : Registers k)
-    (hc : r counter = List.replicate n true) :
-    Exec (subtractCounter counter dst) r (3 * n + 2)
-      (true, StackMachine.set (StackMachine.set r counter []) dst ((r dst).drop n)) := by
-  induction n generalizing r with
-  | zero =>
-      have hr : StackMachine.set (StackMachine.set r counter []) dst (r dst) = r := by
-        have hc' : r counter = [] := hc
-        rw [← hc', StackWords.set_unchanged, StackWords.set_unchanged]
-      simpa [subtractCounter, hr] using Exec.repeatDone hc
-  | succ n ih =>
-      let popped := StackMachine.set r counter (List.replicate n true)
-      let middle := StackMachine.set popped dst ((popped dst).tail)
-      have hm : middle counter = List.replicate n true := by
-        simp [middle, popped, hcd]
-      have hi := ih middle hm
-      have hp : Exec (.pop dst) popped 2 (true, middle) := Exec.pop dst popped
-      have hout : StackMachine.set (StackMachine.set middle counter []) dst ((middle dst).drop n) =
-          StackMachine.set (StackMachine.set r counter []) dst ((r dst).drop (n + 1)) := by
-        funext a
-        by_cases had : a = dst
-        · subst a
-          simp [middle, popped, Ne.symm hcd, List.drop_tail]
-        · by_cases hac : a = counter
-          · subst a; simp [had]
-          · simp [StackMachine.set, middle, popped, had, hac]
-      have hh := Exec.repeatNext (by simpa [List.replicate_succ] using hc) hp hi
-      rw [hout] at hh
-      have ht : 2 + (3 * n + 2) + 1 = 3 * (n + 1) + 2 := by omega
-      rw [ht] at hh
-      exact hh
-
-/-- An expression changes only its destination, shared arithmetic counter,
-and its statically allocated suffix. -/
-def Frame {k : Nat} (base : Nat) (dst : Fin (k + 1))
-    (before after : Registers k) : Prop :=
-  ∀ j, j.val < base → j ≠ dst → j ≠ register k 4 → after j = before j
-
-theorem Frame.refl {k : Nat} (base : Nat) (dst : Fin (k + 1)) (r : Registers k) :
-    Frame base dst r r := by intro _ _ _ _; rfl
-
-theorem Frame.trans {k base : Nat} {dst : Fin (k + 1)} {r s t : Registers k}
-    (hrs : Frame base dst r s) (hst : Frame base dst s t) : Frame base dst r t := by
-  intro j hj hd hc
-  exact (hst j hj hd hc).trans (hrs j hj hd hc)
-
-theorem Frame.weaken {k base base' : Nat} {dst dst' : Fin (k + 1)}
-    {r s : Registers k} (h : Frame base' dst' r s) (hb : base ≤ base')
-    (hd : dst' = dst ∨ base ≤ dst'.val) : Frame base dst r s := by
-  intro j hj hjd hjc
-  apply h j (by omega) _ hjc
-  intro heq
-  rcases hd with hd | hd
-  · exact hjd (heq.trans hd)
-  · subst j; omega
-
-theorem Frame.set {k base : Nat} {dst target : Fin (k + 1)} (r : Registers k)
-    (value : List Bool) (h : target = dst ∨ target = register k 4 ∨ base ≤ target.val) :
-    Frame base dst r (StackMachine.set r target value) := by
-  intro j hj hd hc
-  apply StackMachine.set_other r _
-  intro heq
-  subst j
-  rcases h with h | h | h
-  · exact hd h
-  · exact hc h
-  · omega
-
-theorem frame_scratch {k base : Nat} {dst : Fin (k + 1)} {r s : Registers k}
-    (h : Frame base dst r s) (hb : 5 ≤ base) (hd : 5 ≤ dst.val)
-    (hk : 5 ≤ k + 1) : s (register k 3) = r (register k 3) := by
-  apply h
-  · rw [register_val (by omega)] <;> omega
-  · intro heq
-    have hv := congrArg Fin.val heq
-    rw [register_val (by omega)] at hv
-    omega
-  · exact register_ne (by omega) (by omega) (by omega)
-
-end Complexity.StackTableauEmitterCompile
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/StackTableauNumCorrect.lean` (module `CobhamLean.Vendor.Complexity.StackTableauNumCorrect`). Core-only source: compatibility preamble. 9 proof-step rewrite(s). -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/StackTableauNumCorrect.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-@[expose] public section
-
-namespace Complexity.StackTableauEmitterCompile
-
-open StackTableauEmitter
-open StackTableauProgram (Command Exec)
-open StackMachine (Registers)
-
-/-- Numeric expression execution, with an explicit frame around its work area. -/
-def NumCorrect {n : Nat} (expression : NumExpr n) : Prop :=
-  ∀ {k : Nat} (envRegisters : Fin n → Fin (k + 1)) (env : Env n)
-    (dst : Fin (k + 1)) (base : Nat) (r : Registers k),
-    5 ≤ dst.val → dst.val < base →
-    (∀ i, 5 ≤ (envRegisters i).val ∧ (envRegisters i).val < base ∧ envRegisters i ≠ dst) →
-    base + numSpace expression ≤ k + 1 →
-    (∀ i, r (envRegisters i) = List.replicate (env i) true) →
-    r (register k 3) = [] →
-    ∃ time out, Exec (compileNum envRegisters dst base expression) r time (true, out) ∧
-      out dst = List.replicate (expression.eval env) true ∧ Frame base dst r out
-
-/-- Both operands are evaluated into disjoint fresh registers. -/
-theorem eval_operands {n : Nat} (left right : NumExpr n)
-    (hl : NumCorrect left) (hr : NumCorrect right)
-    {k : Nat} (envRegisters : Fin n → Fin (k + 1)) (env : Env n)
-    (dst : Fin (k + 1)) (base : Nat) (r : Registers k)
-    (hd : 5 ≤ dst.val) (hdb : dst.val < base)
-    (he : ∀ i, 5 ≤ (envRegisters i).val ∧ (envRegisters i).val < base ∧ envRegisters i ≠ dst)
-    (hk : base + (2 + max (numSpace left) (numSpace right)) ≤ k + 1)
-    (hv : ∀ i, r (envRegisters i) = List.replicate (env i) true)
-    (hs : r (register k 3) = []) :
-    ∃ time out,
-      Exec (.seq (compileNum envRegisters (register k base) (base + 2) left)
-        (compileNum envRegisters (register k (base + 1)) (base + 2) right)) r time (true, out) ∧
-      out (register k base) = List.replicate (left.eval env) true ∧
-      out (register k (base + 1)) = List.replicate (right.eval env) true ∧
-      out (register k 3) = [] ∧ Frame base dst r out := by
-  have hb : 5 ≤ base := by omega
-  have hbase : base < k + 1 := by omega
-  have hbase' : base + 1 < k + 1 := by omega
-  have ht : 5 ≤ k + 1 := by omega
-  have henvLeft : ∀ i, 5 ≤ (envRegisters i).val ∧
-      (envRegisters i).val < base + 2 ∧ envRegisters i ≠ register k base := by
-    intro i
-    rcases he i with ⟨hi, hib, _⟩
-    refine ⟨hi, by omega, ?_⟩
-    intro heq
-    have heq' := congrArg Fin.val heq
-    rw [register_val hbase] at heq'
-    omega
-  obtain ⟨ltime, middle, lexec, lval, lframe⟩ :=
-    hl envRegisters env (register k base) (base + 2) r
-      (by rw [register_val hbase] <;> omega) (by rw [register_val hbase] <;> omega)
-      henvLeft (by have := Nat.le_max_left (numSpace left) (numSpace right); omega) hv hs
-  have hs' : middle (register k 3) = [] :=
-    (frame_scratch lframe (by omega) (by rw [register_val hbase] <;> omega) ht).trans hs
-  have hv' : ∀ i, middle (envRegisters i) = List.replicate (env i) true := by
-    intro i
-    rw [lframe (envRegisters i) (henvLeft i).2.1 (henvLeft i).2.2]
-    · exact hv i
-    · intro heq
-      have heq' := congrArg Fin.val heq
-      rw [register_val (by omega)] at heq'
-      have := (he i).1
-      omega
-  have henvRight : ∀ i, 5 ≤ (envRegisters i).val ∧
-      (envRegisters i).val < base + 2 ∧ envRegisters i ≠ register k (base + 1) := by
-    intro i
-    rcases he i with ⟨hi, hib, _⟩
-    refine ⟨hi, by omega, ?_⟩
-    intro heq
-    have heq' := congrArg Fin.val heq
-    rw [register_val hbase'] at heq'
-    omega
-  obtain ⟨rtime, out, rexec, rval, rframe⟩ :=
-    hr envRegisters env (register k (base + 1)) (base + 2) middle
-      (by rw [register_val hbase'] <;> omega) (by rw [register_val hbase'] <;> omega)
-      henvRight (by have := Nat.le_max_right (numSpace left) (numSpace right); omega) hv' hs'
-  refine ⟨ltime + rtime, out, Exec.seq lexec rexec, ?_, rval, ?_, ?_⟩
-  · rw [rframe (register k base) (by rw [register_val hbase] <;> omega)
-      (register_ne hbase hbase' (by omega)) (register_ne hbase (by omega) (by omega))]
-    exact lval
-  · exact (frame_scratch rframe (by omega) (by rw [register_val hbase'] <;> omega) ht).trans hs'
-  · exact (lframe.weaken (by omega) (Or.inr (by rw [register_val hbase] <;> omega))).trans
-      (rframe.weaken (by omega) (Or.inr (by rw [register_val hbase'] <;> omega)))
-
-theorem register_ne_fin {k a : Nat} {j : Fin (k + 1)} (ha : a < k + 1)
-    (h : a ≠ j.val) : register k a ≠ j := by
-  intro heq
-  exact h ((register_val ha).symm.trans (congrArg Fin.val heq))
-
-theorem exec_seq_assoc {k : Nat} {a b c : Command k} {r middle : Registers k}
-    {t s : Nat} {result} (hab : Exec (.seq a b) r t (true, middle))
-    (hc : Exec c middle s result) : Exec (.seq a (.seq b c)) r (t + s) result := by
-  cases hab with
-  | seq ha hb => simpa [Nat.add_assoc] using Exec.seq ha (Exec.seq hb hc)
-
-theorem compileNum_correct {n : Nat} (expression : NumExpr n) : NumCorrect expression := by
-  induction expression with
-  | var index =>
-      intro k envRegisters env dst base r hd hdb he hk hv hs
-      have hdt : dst ≠ register k 3 := Ne.symm (register_ne_fin (by omega) (by omega))
-      have hit : envRegisters index ≠ register k 3 := by
-        apply Ne.symm (register_ne_fin (by omega) _)
-        have := (he index).1
-        omega
-      refine ⟨_, _, Exec.copy (he index).2.2 hit hdt hs, ?_, ?_⟩
-      · simpa [NumExpr.eval] using hv index
-      · exact Frame.set r _ (Or.inl rfl)
-  | const value =>
-      intro k envRegisters env dst base r hd hdb he hk hv hs
-      refine ⟨_, _, exec_constant dst value r, ?_, ?_⟩
-      · simp [NumExpr.eval]
-      · exact Frame.set r _ (Or.inl rfl)
-  | pred value ih =>
-      intro k envRegisters env dst base r hd hdb he hk hv hs
-      obtain ⟨t, middle, hex, hval, hframe⟩ := ih envRegisters env dst base r hd hdb he hk hv hs
-      refine ⟨_, _, Exec.seq hex (Exec.pop dst middle), ?_, ?_⟩
-      · simp [NumExpr.eval, hval]
-      · exact hframe.trans (Frame.set middle _ (Or.inl rfl))
-  | add left right ihl ihr =>
-      intro k envRegisters env dst base r hd hdb he hk hv hs
-      obtain ⟨t, middle, hex, hl, hr, hscratch, hf⟩ :=
-        eval_operands left right ihl ihr envRegisters env dst base r hd hdb he hk hv hs
-      have hleft : base < k + 1 := by change base + (2 + _) ≤ k + 1 at hk; omega
-      have hright : base + 1 < k + 1 := by change base + (2 + _) ≤ k + 1 at hk; omega
-      have hld : register k base ≠ dst := register_ne_fin hleft (by omega)
-      have hrd : register k (base + 1) ≠ dst := register_ne_fin hright (by omega)
-      have hls : register k base ≠ register k 3 := register_ne hleft (by omega) (by omega)
-      have hrs : register k (base + 1) ≠ register k 3 := register_ne hright (by omega) (by omega)
-      have hds : dst ≠ register k 3 := Ne.symm (register_ne_fin (by omega) (by omega))
-      let copied := StackMachine.set middle dst (middle (register k base))
-      have hcopy : Exec (.copy (register k base) dst (register k 3)) middle _ (true, copied) :=
-        Exec.copy hld hls hds hscratch
-      have hsc : copied (register k 3) = [] := by simp [copied, Ne.symm hds, hscratch]
-      have hadd := Exec.add hrd hrs hds hsc
-      refine ⟨_, _, exec_seq_assoc hex (Exec.seq hcopy hadd), ?_, ?_⟩
-      · simp [copied, hrd, hr, hl, NumExpr.eval, Nat.add_comm]
-      · exact hf.trans ((Frame.set middle _ (Or.inl rfl)).trans
-          (Frame.set copied _ (Or.inl rfl)))
-  | mul left right ihl ihr =>
-      intro k envRegisters env dst base r hd hdb he hk hv hs
-      obtain ⟨t, middle, hex, hl, hr, hscratch, hf⟩ :=
-        eval_operands left right ihl ihr envRegisters env dst base r hd hdb he hk hv hs
-      have hleft : base < k + 1 := by change base + (2 + _) ≤ k + 1 at hk; omega
-      have hright : base + 1 < k + 1 := by change base + (2 + _) ≤ k + 1 at hk; omega
-      have hld : register k base ≠ dst := register_ne_fin hleft (by omega)
-      have hrd : register k (base + 1) ≠ dst := register_ne_fin hright (by omega)
-      have hls : register k base ≠ register k 3 := register_ne hleft (by omega) (by omega)
-      have hrs : register k (base + 1) ≠ register k 3 := register_ne hright (by omega) (by omega)
-      have hds : dst ≠ register k 3 := Ne.symm (register_ne_fin (by omega) (by omega))
-      have hcl : register k 4 ≠ register k base := register_ne (by omega) hleft (by omega)
-      have hcd : register k 4 ≠ dst := register_ne_fin (by omega) (by omega)
-      have hcs : register k 4 ≠ register k 3 := register_ne (by omega) (by omega) (by omega)
-      have hrc : register k (base + 1) ≠ register k 4 := register_ne hright (by omega) (by omega)
-      have hm := Exec.multiply hld hls hds hcl hcd hcs hrc hrs hrd hscratch hr
-      refine ⟨_, _, exec_seq_assoc hex hm, ?_, ?_⟩
-      · simp [NumExpr.eval, hl, Nat.mul_comm]
-      · exact hf.trans ((Frame.set middle _ (Or.inr (Or.inl rfl))).trans
-          (Frame.set _ _ (Or.inl rfl)))
-  | sub left right ihl ihr =>
-      intro k envRegisters env dst base r hd hdb he hk hv hs
-      obtain ⟨t, middle, hex, hl, hr, hscratch, hf⟩ :=
-        eval_operands left right ihl ihr envRegisters env dst base r hd hdb he hk hv hs
-      have hleft : base < k + 1 := by change base + (2 + _) ≤ k + 1 at hk; omega
-      have hright : base + 1 < k + 1 := by change base + (2 + _) ≤ k + 1 at hk; omega
-      have hld : register k base ≠ dst := register_ne_fin hleft (by omega)
-      have hrd : register k (base + 1) ≠ dst := register_ne_fin hright (by omega)
-      have hls : register k base ≠ register k 3 := register_ne hleft (by omega) (by omega)
-      have hrs : register k (base + 1) ≠ register k 3 := register_ne hright (by omega) (by omega)
-      have hds : dst ≠ register k 3 := Ne.symm (register_ne_fin (by omega) (by omega))
-      have hcd : register k 4 ≠ dst := register_ne_fin (by omega) (by omega)
-      have hcs : register k 4 ≠ register k 3 := register_ne (by omega) (by omega) (by omega)
-      have hrc : register k (base + 1) ≠ register k 4 := register_ne hright (by omega) (by omega)
-      let copied := StackMachine.set middle dst (middle (register k base))
-      have hcopy : Exec (.copy (register k base) dst (register k 3)) middle _ (true, copied) :=
-        Exec.copy hld hls hds hscratch
-      have hsc : copied (register k 3) = [] := by simp [copied, Ne.symm hds, hscratch]
-      let counted := StackMachine.set copied (register k 4) (copied (register k (base + 1)))
-      have hcounter : Exec (.copy (register k (base + 1)) (register k 4) (register k 3))
-          copied _ (true, counted) := Exec.copy hrc hrs hcs hsc
-      have hcval : counted (register k 4) = List.replicate (right.eval env) true := by
-        simp [counted, copied, hrd, hr]
-      have hsub := exec_subtractCounter (register k 4) dst hcd (right.eval env) counted hcval
-      refine ⟨_, _, exec_seq_assoc hex (Exec.seq hcopy (Exec.seq hcounter hsub)), ?_, ?_⟩
-      · simp [counted, copied, Ne.symm hcd, hl, NumExpr.eval]
-      · exact hf.trans ((Frame.set middle _ (Or.inl rfl)).trans
-          ((Frame.set copied _ (Or.inr (Or.inl rfl))).trans
-            ((Frame.set counted _ (Or.inr (Or.inl rfl))).trans
-              (Frame.set _ _ (Or.inl rfl)))))
-
-end Complexity.StackTableauEmitterCompile
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/StackTableauBodySpec.lean` (module `CobhamLean.Vendor.Complexity.StackTableauBodySpec`). Core-only source: compatibility preamble. 7 proof-step rewrite(s). -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/StackTableauBodySpec.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-@[expose] public section
-
-namespace Complexity.StackTableauEmitterCompile
-
-open StackTableauEmitter
-open StackTableauProgram (Command Exec)
-open StackMachine (Registers)
-
-/-- A clause emitter preserves lexical variables and input, while modifying
-output (0), emitted-clause count (2), arithmetic counter (4), and its suffix. -/
-def BodyFrame {k : Nat} (base : Nat) (before after : Registers k) : Prop :=
-  ∀ j, j.val < base → j ≠ register k 0 → j ≠ register k 2 → j ≠ register k 4 → after j = before j
-
-theorem BodyFrame.refl {k : Nat} (base : Nat) (r : Registers k) : BodyFrame base r r := by
-  intro _ _ _ _ _; rfl
-
-theorem BodyFrame.trans {k base : Nat} {r s t : Registers k}
-    (hrs : BodyFrame base r s) (hst : BodyFrame base s t) : BodyFrame base r t := by
-  intro j hj h0 h2 h4
-  exact (hst j hj h0 h2 h4).trans (hrs j hj h0 h2 h4)
-
-theorem BodyFrame.weaken {k base base' : Nat} {r s : Registers k}
-    (h : BodyFrame base' r s) (hb : base ≤ base') : BodyFrame base r s := by
-  intro j hj h0 h2 h4
-  exact h j (by omega) h0 h2 h4
-
-theorem BodyFrame.set {k base : Nat} {target : Fin (k + 1)} (r : Registers k)
-    (value : List Bool)
-    (h : target = register k 0 ∨ target = register k 2 ∨ target = register k 4 ∨ base ≤ target.val) :
-    BodyFrame base r (StackMachine.set r target value) := by
-  intro j hj h0 h2 h4
-  apply StackMachine.set_other r _
-  intro heq
-  subst j
-  rcases h with h | h | h | h
-  · exact h0 h
-  · exact h2 h
-  · exact h4 h
-  · omega
-
-theorem Frame.toBody {k base base' : Nat} {dst : Fin (k + 1)} {r s : Registers k}
-    (h : Frame base' dst r s) (hb : base ≤ base')
-    (hd : dst = register k 0 ∨ dst = register k 2 ∨ base ≤ dst.val) : BodyFrame base r s := by
-  intro j hj h0 h2 h4
-  apply h j (by omega) _ h4
-  intro heq
-  rcases hd with hd | hd | hd
-  · exact h0 (heq.trans hd)
-  · exact h2 (heq.trans hd)
-  · subst j; omega
-
-theorem BodyFrame.input {k base : Nat} {r s : Registers k} (h : BodyFrame base r s)
-    (hb : 5 ≤ base) (hk : 5 ≤ k + 1) : s (register k 1) = r (register k 1) := by
-  exact h _ (by rw [register_val (by omega)] <;> omega)
-    (register_ne (by omega) (by omega) (by omega))
-    (register_ne (by omega) (by omega) (by omega))
-    (register_ne (by omega) (by omega) (by omega))
-
-theorem BodyFrame.scratch {k base : Nat} {r s : Registers k} (h : BodyFrame base r s)
-    (hb : 5 ≤ base) (hk : 5 ≤ k + 1) : s (register k 3) = r (register k 3) := by
-  exact h _ (by rw [register_val (by omega)] <;> omega)
-    (register_ne (by omega) (by omega) (by omega))
-    (register_ne (by omega) (by omega) (by omega))
-    (register_ne (by omega) (by omega) (by omega))
-
-theorem BodyFrame.env {k n base : Nat} {r s : Registers k} (h : BodyFrame base r s)
-    (envRegisters : Fin n → Fin (k + 1))
-    (he : ∀ i, 5 ≤ (envRegisters i).val ∧ (envRegisters i).val < base)
-    (hk : 5 ≤ k + 1) (i : Fin n) : s (envRegisters i) = r (envRegisters i) := by
-  have hi := he i
-  exact h _ hi.2
-    (Ne.symm (register_ne_fin (by omega) (by omega)))
-    (Ne.symm (register_ne_fin (by omega) (by omega)))
-    (Ne.symm (register_ne_fin (by omega) (by omega)))
-
-/-- Exact streamed bytes and exact increment of the clause counter, with all
-lexically bound variables and the original input preserved. -/
-def BodyCorrect {n : Nat} (program : ClauseProgram n) : Prop :=
-  ∀ {k : Nat} (envRegisters : Fin n → Fin (k + 1)) (env : Env n)
-    (base : Nat) (input : SAT.Word) (r : Registers k),
-    5 ≤ base →
-    (∀ i, 5 ≤ (envRegisters i).val ∧ (envRegisters i).val < base) →
-    base + programSpace program ≤ k + 1 →
-    (∀ i, r (envRegisters i) = List.replicate (env i) true) →
-    r (register k 1) = input → r (register k 3) = [] →
-    ∃ time out, Exec (compileBody envRegisters base program) r time (true, out) ∧
-      out (register k 0) = SAT.writeValues SAT.encodeClause (program.emit input env) ++ r (register k 0) ∧
-      out (register k 2) = List.replicate (program.emit input env).length true ++ r (register k 2) ∧
-      BodyFrame base r out
-
-theorem writeValues_append {α : Type} (encode : α → SAT.Word) (a b : List α) :
-    SAT.writeValues encode (a ++ b) = SAT.writeValues encode a ++ SAT.writeValues encode b := by
-  induction a with
-  | nil => rfl
-  | cons head tail ih => simp [SAT.writeValues, ih, List.append_assoc]
-
-abbrev WorkFrame {k : Nat} (base : Nat) (before after : Registers k) : Prop :=
-  Frame base (register k 4) before after
-
-theorem work_toBody {k base : Nat} {r s : Registers k} (h : WorkFrame base r s) :
-    BodyFrame base r s := by
-  intro j hj _ _ h4
-  exact h j hj h4 h4
-
-theorem work_output {k base : Nat} {r s : Registers k} (h : WorkFrame base r s)
-    (hb : 5 ≤ base) (hk : 5 ≤ k + 1) : s (register k 0) = r (register k 0) := by
-  exact h _ (by rw [register_val (by omega)] <;> omega)
-    (register_ne (by omega) (by omega) (by omega))
-    (register_ne (by omega) (by omega) (by omega))
-
-theorem work_count {k base : Nat} {r s : Registers k} (h : WorkFrame base r s)
-    (hb : 5 ≤ base) (hk : 5 ≤ k + 1) : s (register k 2) = r (register k 2) := by
-  exact h _ (by rw [register_val (by omega)] <;> omega)
-    (register_ne (by omega) (by omega) (by omega))
-    (register_ne (by omega) (by omega) (by omega))
-
-/-- Evaluate a number entirely in the work suffix, preserving output/count. -/
-theorem eval_work_num {n k : Nat} (expression : NumExpr n)
-    (envRegisters : Fin n → Fin (k + 1)) (env : Env n)
-    (base dest next : Nat) (r : Registers k)
-    (hb : 5 ≤ base) (hd : base ≤ dest) (hn : dest < next)
-    (he : ∀ i, 5 ≤ (envRegisters i).val ∧ (envRegisters i).val < base)
-    (hk : next + numSpace expression ≤ k + 1)
-    (hv : ∀ i, r (envRegisters i) = List.replicate (env i) true)
-    (hs : r (register k 3) = []) :
-    ∃ time out, Exec (compileNum envRegisters (register k dest) next expression) r time (true, out) ∧
-      out (register k dest) = List.replicate (expression.eval env) true ∧
-      Frame next (register k dest) r out ∧ WorkFrame base r out := by
-  have hdest : dest < k + 1 := by omega
-  obtain ⟨time, out, hex, hval, hframe⟩ :=
-    compileNum_correct expression envRegisters env (register k dest) next r
-      (by rw [register_val hdest] <;> omega) (by rw [register_val hdest] <;> omega)
-      (by intro i; refine ⟨(he i).1, by have := (he i).2; omega, ?_⟩
-          apply Ne.symm (register_ne_fin hdest _)
-          have := (he i).2
-          omega) hk hv hs
-  exact ⟨time, out, hex, hval, hframe,
-    hframe.weaken (by omega) (Or.inr (by rw [register_val hdest] <;> omega))⟩
-
-end Complexity.StackTableauEmitterCompile
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/StackTableauLiteralCorrect.lean` (module `CobhamLean.Vendor.Complexity.StackTableauLiteralCorrect`). Core-only source: compatibility preamble. 9 proof-step rewrite(s). -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/StackTableauLiteralCorrect.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-@[expose] public section
-
-namespace Complexity.StackTableauEmitterCompile
-
-open StackTableauEmitter
-open StackTableauProgram (Command Exec)
-open StackMachine (Registers)
-
-theorem literalSpace_pos {n : Nat} (literals : List (LiteralExpr n)) :
-    0 < literalSpace literals := by
-  cases literals with
-  | nil => exact Nat.zero_lt_succ 0
-  | cons literal rest =>
-    have := Nat.le_max_left (1 + numSpace literal.index) (literalSpace rest)
-    change 0 < max _ _
-    omega
-
-theorem compileLiterals_correct {n : Nat} (literals : List (LiteralExpr n))
-    {k : Nat} (envRegisters : Fin n → Fin (k + 1)) (env : Env n)
-    (base : Nat) (r : Registers k) (hb : 5 ≤ base)
-    (he : ∀ i, 5 ≤ (envRegisters i).val ∧ (envRegisters i).val < base)
-    (hk : base + literalSpace literals ≤ k + 1)
-    (hv : ∀ i, r (envRegisters i) = List.replicate (env i) true)
-    (hs : r (register k 3) = []) :
-    ∃ time out, Exec (compileLiterals envRegisters base literals) r time (true, out) ∧
-      out (register k 0) =
-        SAT.writeValues SAT.encodeLiteral (literals.map (fun literal => literal.eval env)) ++
-          r (register k 0) ∧
-      Frame base (register k 0) r out := by
-  induction literals generalizing r with
-  | nil => exact ⟨1, r, Exec.stop true r, rfl, Frame.refl _ _ _⟩
-  | cons literal rest ih =>
-    have hbase : base < k + 1 := by have := literalSpace_pos (literal :: rest); omega
-    have hrest : base + literalSpace rest ≤ k + 1 := by
-      have := Nat.le_max_right (1 + numSpace literal.index) (literalSpace rest)
-      change base + max _ _ ≤ _ at hk
-      omega
-    obtain ⟨tt, middle, ht, ho, hf⟩ := ih r hrest hv hs
-    have hmEnv : ∀ i, middle (envRegisters i) = List.replicate (env i) true := by
-      intro i
-      rw [hf _ (he i).2
-        (Ne.symm (register_ne_fin (by omega) (by have := (he i).1; omega)))
-        (Ne.symm (register_ne_fin (by omega) (by have := (he i).1; omega)))]
-      exact hv i
-    have hmScratch : middle (register k 3) = [] := by
-      rw [hf _ (by rw [register_val (by omega)] <;> omega)
-        (register_ne (by omega) (by omega) (by omega))
-        (register_ne (by omega) (by omega) (by omega))]
-      exact hs
-    have hnEnv : ∀ i, 5 ≤ (envRegisters i).val ∧
-        (envRegisters i).val < base + 1 ∧ envRegisters i ≠ register k base := by
-      intro i
-      refine ⟨(he i).1, by have := (he i).2; omega, ?_⟩
-      exact Ne.symm (register_ne_fin hbase (by have := (he i).2; omega))
-    obtain ⟨nt, numeric, hn, hnval, hnframe⟩ := compileNum_correct literal.index
-      envRegisters env (register k base) (base + 1) middle
-        (by rw [register_val hbase] <;> omega) (by rw [register_val hbase] <;> omega)
-        hnEnv (by
-          have := Nat.le_max_left (1 + numSpace literal.index) (literalSpace rest)
-          change base + max _ _ ≤ _ at hk
-          omega) hmEnv hmScratch
-    have hnScratch : numeric (register k 3) = [] :=
-      (frame_scratch hnframe (by omega) (by rw [register_val hbase] <;> omega)
-        (by omega)).trans hmScratch
-    have hnOutput : numeric (register k 0) = middle (register k 0) :=
-      hnframe _ (by rw [register_val (by omega)] <;> omega)
-        (register_ne (by omega) hbase (by omega))
-        (register_ne (by omega) (by omega) (by omega))
-    have hp := Exec.prependLiteral (number := register k base) (output := register k 0)
-      (scratch := register k 3) (sign := literal.positive)
-      (register_ne hbase (by omega) (by omega))
-      (register_ne hbase (by omega) (by omega))
-      (register_ne (by omega) (by omega) (by omega)) hnScratch
-    refine ⟨_, _, Exec.seq ht (Exec.seq hn hp), ?_, ?_⟩
-    · simp [hnval, hnOutput, ho, LiteralExpr.eval, SAT.writeValues, List.append_assoc]
-    · exact hf.trans ((hnframe.weaken (by omega)
-        (Or.inr (by rw [register_val hbase] <;> exact Nat.le_refl _))).trans
-          (Frame.set numeric _ (Or.inl rfl)))
-
-theorem compile_clause_correct {n : Nat} (literals : List (LiteralExpr n)) :
-    BodyCorrect (.clause literals) := by
-  intro k envRegisters env base input r hb he hk hv hinput hs
-  have hbase : base < k + 1 := by
-    have := literalSpace_pos literals
-    change base + literalSpace literals ≤ k + 1 at hk
-    omega
-  obtain ⟨lt, middle, hl, hlval, hlframe⟩ :=
-    compileLiterals_correct literals envRegisters env base r hb he hk hv hs
-  have hmScratch : middle (register k 3) = [] := by
-    rw [hlframe _ (by rw [register_val (by omega)] <;> omega)
-      (register_ne (by omega) (by omega) (by omega))
-      (register_ne (by omega) (by omega) (by omega))]
-    exact hs
-  have hmCount : middle (register k 2) = r (register k 2) :=
-    hlframe _ (by rw [register_val (by omega)] <;> omega)
-      (register_ne (by omega) (by omega) (by omega))
-      (register_ne (by omega) (by omega) (by omega))
-  let counted := StackMachine.set middle (register k base) (List.replicate literals.length true)
-  have hc : Exec (constant (register k base) literals.length) middle _ (true, counted) :=
-    exec_constant _ _ _
-  have hcScratch : counted (register k 3) = [] := by
-    simp [counted, register_ne (by omega : 3 < k + 1) hbase (by omega), hmScratch]
-  have hp := Exec.prependNat (number := register k base) (output := register k 0)
-    (scratch := register k 3)
-    (register_ne hbase (by omega) (by omega))
-    (register_ne hbase (by omega) (by omega))
-    (register_ne (by omega) (by omega) (by omega)) hcScratch
-  refine ⟨_, _, Exec.seq hl (Exec.seq hc (Exec.seq hp (Exec.push (register k 2) true _))),
-    ?_, ?_, ?_⟩
-  · simp [counted, register_ne (by omega : 0 < k + 1) hbase (by omega),
-      register_ne (by omega : 0 < k + 1) (by omega : 2 < k + 1) (by omega),
-      hlval, SAT.writeValues, SAT.encodeClause, SAT.writeList, List.append_assoc]
-  · simp [counted, register_ne (by omega : 2 < k + 1) hbase (by omega),
-      register_ne (by omega : 2 < k + 1) (by omega : 0 < k + 1) (by omega), hmCount]
-  · exact (hlframe.toBody (Nat.le_refl _) (Or.inl rfl)).trans
-      ((BodyFrame.set middle _ (Or.inr (Or.inr (Or.inr (by rw [register_val hbase] <;> exact Nat.le_refl _))))).trans
-        ((BodyFrame.set counted _ (Or.inl rfl)).trans
-          (BodyFrame.set _ _ (Or.inr (Or.inl rfl)))))
-
-end Complexity.StackTableauEmitterCompile
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/StackTableauLoopCorrect.lean` (module `CobhamLean.Vendor.Complexity.StackTableauLoopCorrect`). Core-only source: compatibility preamble. 7 proof-step rewrite(s). -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/StackTableauLoopCorrect.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-/-!
-Execution correctness for bounded emitter loops.  The machine visits the loop
-indices in ascending order and prepends each result, giving precisely the
-descending order in the emitter's denotational semantics.
--/
-
-@[expose] public section
-
-namespace Complexity.StackTableauEmitterCompile
-
-open StackTableauEmitter
-open StackTableauProgram (Command Exec)
-open StackMachine (Registers)
-
-def loopClauses {n : Nat} (body : ClauseProgram (n + 1)) (input : SAT.Word)
-    (env : Env n) (first count : Nat) : SAT.CNF :=
-  (List.range count).reverse.flatMap (fun j => body.emit input (extend (first + j) env))
-
-theorem loopClauses_zero {n : Nat} (body : ClauseProgram (n + 1)) (input : SAT.Word)
-    (env : Env n) (first : Nat) : loopClauses body input env first 0 = [] := rfl
-
-theorem loopClauses_succ {n : Nat} (body : ClauseProgram (n + 1)) (input : SAT.Word)
-    (env : Env n) (first count : Nat) :
-    loopClauses body input env first (count + 1) =
-      loopClauses body input env (first + 1) count ++ body.emit input (extend first env) := by
-  simp [loopClauses, List.range_succ_eq_map, List.reverse_cons, ← List.map_reverse,
-    List.flatMap_append, List.flatMap_map, Nat.add_comm, Nat.add_left_comm]
-
-theorem BodyFrame.local {k base : Nat} {r s : Registers k} (h : BodyFrame base r s)
-    (j : Fin (k + 1)) (hj : 5 ≤ j.val) (hb : j.val < base) : s j = r j := by
-  exact h j hb (Ne.symm (register_ne_fin (by omega) (by omega)))
-    (Ne.symm (register_ne_fin (by omega) (by omega)))
-    (Ne.symm (register_ne_fin (by omega) (by omega)))
-
-theorem compile_loop_correct {n : Nat} (body : ClauseProgram (n + 1))
-    (hbody : BodyCorrect body) {k : Nat}
-    (envRegisters : Fin n → Fin (k + 1)) (env : Env n) (base : Nat)
-    (input : SAT.Word) (first count : Nat) (r : Registers k)
-    (hb : 5 ≤ base)
-    (he : ∀ i, 5 ≤ (envRegisters i).val ∧ (envRegisters i).val < base)
-    (hk : base + 2 + programSpace body ≤ k + 1)
-    (hv : ∀ i, r (envRegisters i) = List.replicate (env i) true)
-    (hin : r (register k 1) = input) (hs : r (register k 3) = [])
-    (hc : r (register k base) = List.replicate count true)
-    (hi : r (register k (base + 1)) = List.replicate first true) :
-    ∃ time out,
-      Exec (.repeat (register k base)
-        (.seq (compileBody (Fin.cases (register k (base + 1)) envRegisters) (base + 2) body)
-          (.push (register k (base + 1)) true))) r time (true, out) ∧
-      out (register k 0) = SAT.writeValues SAT.encodeClause (loopClauses body input env first count) ++ r (register k 0) ∧
-      out (register k 2) = List.replicate (loopClauses body input env first count).length true ++ r (register k 2) ∧
-      BodyFrame base r out := by
-  have hbase : base < k + 1 := by omega
-  have hnext : base + 1 < k + 1 := by omega
-  have hsmall : 5 ≤ k + 1 := by omega
-  have hbn : register k base ≠ register k (base + 1) := register_ne hbase hnext (by omega)
-  have hb0 : register k base ≠ register k 0 := register_ne hbase (by omega) (by omega)
-  have hb1 : register k base ≠ register k 1 := register_ne hbase (by omega) (by omega)
-  have hb2 : register k base ≠ register k 2 := register_ne hbase (by omega) (by omega)
-  have hb3 : register k base ≠ register k 3 := register_ne hbase (by omega) (by omega)
-  have hn0 : register k (base + 1) ≠ register k 0 := register_ne hnext (by omega) (by omega)
-  have hn1 : register k (base + 1) ≠ register k 1 := register_ne hnext (by omega) (by omega)
-  have hn2 : register k (base + 1) ≠ register k 2 := register_ne hnext (by omega) (by omega)
-  have hn3 : register k (base + 1) ≠ register k 3 := register_ne hnext (by omega) (by omega)
-  induction count generalizing first r with
-  | zero =>
-      refine ⟨2, r, Exec.repeatDone hc, ?_, ?_, BodyFrame.refl base r⟩ <;>
-        simp [loopClauses, SAT.writeValues]
-  | succ count ih =>
-      let popped := StackMachine.set r (register k base) (List.replicate count true)
-      have popped_frame : BodyFrame base r popped :=
-        BodyFrame.set r _ (Or.inr (Or.inr (Or.inr (by rw [register_val hbase] <;> omega))))
-      have henv : ∀ i : Fin (n + 1), 5 ≤ (Fin.cases (register k (base + 1)) envRegisters i : Fin (k + 1)).val ∧
-          (Fin.cases (register k (base + 1)) envRegisters i : Fin (k + 1)).val < base + 2 := by
-        intro i
-        refine Fin.cases ?_ (fun j => ?_) i
-        · simp only [Fin.cases_zero, register_val hnext]
-          omega
-        · simpa only [Fin.cases_succ] using
-            And.intro (he j).1 (show (envRegisters j).val < base + 2 by have := (he j).2; omega)
-      have hvalue : ∀ i : Fin (n + 1), popped (Fin.cases (register k (base + 1)) envRegisters i) =
-          List.replicate (extend first env i) true := by
-        intro i
-        refine Fin.cases ?_ (fun j => ?_) i
-        · simpa [extend, popped, Ne.symm hbn] using hi
-        · simpa only [Fin.cases_succ, extend] using
-            ((popped_frame.env envRegisters he hsmall j).trans (hv j))
-      obtain ⟨t, middle, hex, hout, hcount, hframe⟩ :=
-        hbody (Fin.cases (register k (base + 1)) envRegisters) (extend first env)
-          (base + 2) input popped (by omega) henv hk hvalue
-          ((popped_frame.input hb hsmall).trans hin)
-          ((popped_frame.scratch hb hsmall).trans hs)
-      let advanced := StackMachine.set middle (register k (base + 1))
-        (true :: middle (register k (base + 1)))
-      have advanced_frame : BodyFrame base middle advanced :=
-        BodyFrame.set middle _ (Or.inr (Or.inr (Or.inr (by rw [register_val hnext] <;> omega))))
-      have combined : BodyFrame base r advanced :=
-        popped_frame.trans ((hframe.weaken (by omega)).trans advanced_frame)
-      have hcounter : advanced (register k base) = List.replicate count true := by
-        rw [show advanced (register k base) = middle (register k base) by simp [advanced, hbn]]
-        rw [hframe.local (register k base) (by rw [register_val hbase] <;> omega)
-          (by rw [register_val hbase] <;> omega)]
-        simp [popped]
-      have hindex : advanced (register k (base + 1)) = List.replicate (first + 1) true := by
-        have hmid := hframe.local (register k (base + 1))
-          (by rw [register_val hnext] <;> omega) (by rw [register_val hnext] <;> omega)
-        simp [advanced, hmid, popped, Ne.symm hbn, hi, List.replicate_succ]
-      obtain ⟨s, out, hrest, restout, restcount, restframe⟩ :=
-        ih (first + 1) advanced
-          (fun i => (combined.env envRegisters he hsmall i).trans (hv i))
-          ((combined.input hb hsmall).trans hin)
-          ((combined.scratch hb hsmall).trans hs) hcounter hindex
-      refine ⟨t + 2 + s + 1, out,
-        Exec.repeatNext (by simpa [List.replicate_succ] using hc)
-          (Exec.seq hex (Exec.push (register k (base + 1)) true middle)) hrest,
-        ?_, ?_, combined.trans restframe⟩
-      · rw [restout, loopClauses_succ, writeValues_append]
-        simp only [advanced, StackMachine.set_other _ (Ne.symm hn0), hout,
-          popped, StackMachine.set_other _ (Ne.symm hb0), List.append_assoc]
-      · rw [restcount, loopClauses_succ, List.length_append, ← List.replicate_append_replicate]
-        simp only [advanced, StackMachine.set_other _ (Ne.symm hn2), hcount,
-          popped, StackMachine.set_other _ (Ne.symm hb2), List.append_assoc]
-
-theorem compile_forDown_correct {n : Nat} (bound : NumExpr n)
-    (body : ClauseProgram (n + 1)) (hbody : BodyCorrect body) :
-    BodyCorrect (.forDown bound body) := by
-  intro k envRegisters env base input r hb he hk hv hin hs
-  have hspace : base + (2 + max (numSpace bound) (programSpace body)) ≤ k + 1 := hk
-  have hbase : base < k + 1 := by omega
-  have hnext : base + 1 < k + 1 := by omega
-  have hsmall : 5 ≤ k + 1 := by omega
-  obtain ⟨t, middle, hnum, hval, _, hwork⟩ :=
-    eval_work_num bound envRegisters env base base (base + 2) r hb (by omega) (by omega)
-      he (by have := Nat.le_max_left (numSpace bound) (programSpace body); omega) hv hs
-  let ready := StackMachine.set middle (register k (base + 1)) []
-  have hready : WorkFrame base middle ready :=
-    Frame.set middle [] (Or.inr (Or.inr (by rw [register_val hnext] <;> omega)))
-  have hpre : WorkFrame base r ready := hwork.trans hready
-  obtain ⟨s, out, hloop, hout, hcount, hframe⟩ :=
-    compile_loop_correct body hbody envRegisters env base input 0 (bound.eval env) ready hb he
-      (by have := Nat.le_max_right (numSpace bound) (programSpace body); omega)
-      (fun i => ((work_toBody hpre).env envRegisters he hsmall i).trans (hv i))
-      (((work_toBody hpre).input hb hsmall).trans hin)
-      (((work_toBody hpre).scratch hb hsmall).trans hs)
-      (by simpa [ready, register_ne hbase hnext (by omega)] using hval)
-      (by simp [ready])
-  refine ⟨t + ((middle (register k (base + 1))).length + 3 + s), out,
-    Exec.seq hnum (Exec.seq (by
-      simpa [ready] using exec_constant (register k (base + 1)) 0 middle) hloop), ?_, ?_,
-    (work_toBody hpre).trans hframe⟩
-  · simpa [ClauseProgram.emit, loopClauses, work_output hpre hb hsmall] using hout
-  · simpa [ClauseProgram.emit, loopClauses, work_count hpre hb hsmall] using hcount
-
-end Complexity.StackTableauEmitterCompile
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/StackTableauBranchCorrect.lean` (module `CobhamLean.Vendor.Complexity.StackTableauBranchCorrect`). Core-only source: compatibility preamble. 6 proof-step rewrite(s). -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/StackTableauBranchCorrect.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-@[expose] public section
-
-namespace Complexity.StackTableauEmitterCompile
-
-open StackTableauEmitter
-open StackTableauProgram (Command Exec)
-open StackMachine (Registers)
-
-theorem compile_seq_correct {n : Nat} (first second : ClauseProgram n)
-    (hf : BodyCorrect first) (hs : BodyCorrect second) : BodyCorrect (.seq first second) := by
-  intro k er env base input r hb he hk hv hin hscratch
-  have hsize : base + max (programSpace first) (programSpace second) ≤ k + 1 := hk
-  have hk5 : 5 ≤ k + 1 := by omega
-  obtain ⟨st, middle, sex, sout, scount, sframe⟩ := hs er env base input r hb he
-    (by have := Nat.le_max_right (programSpace first) (programSpace second); omega) hv hin hscratch
-  obtain ⟨ft, out, fex, fout, fcount, fframe⟩ := hf er env base input middle hb he
-    (by have := Nat.le_max_left (programSpace first) (programSpace second); omega)
-    (by intro i; rw [sframe.env er he hk5 i]; exact hv i)
-    ((sframe.input hb hk5).trans hin) ((sframe.scratch hb hk5).trans hscratch)
-  refine ⟨st + ft, out, Exec.seq sex fex, ?_, ?_, sframe.trans fframe⟩
-  · simp [ClauseProgram.emit, writeValues_append, fout, sout, List.append_assoc]
-  · simp [ClauseProgram.emit, fcount, scount, ← List.append_assoc]
-
-/-- Apply a body correctness theorem after a numeric-only work phase. -/
-theorem body_after_work {n k : Nat} (program : ClauseProgram n) (hp : BodyCorrect program)
-    (er : Fin n → Fin (k + 1)) (env : Env n) (base next : Nat) (input : SAT.Word)
-    (r middle : Registers k) (hb : 5 ≤ base) (hn : base ≤ next)
-    (he : ∀ i, 5 ≤ (er i).val ∧ (er i).val < base)
-    (hk : next + programSpace program ≤ k + 1)
-    (hv : ∀ i, r (er i) = List.replicate (env i) true)
-    (hin : r (register k 1) = input) (hs : r (register k 3) = [])
-    (hf : WorkFrame base r middle) :
-    ∃ time out, Exec (compileBody er next program) middle time (true, out) ∧
-      out (register k 0) = SAT.writeValues SAT.encodeClause (program.emit input env) ++ r (register k 0) ∧
-      out (register k 2) = List.replicate (program.emit input env).length true ++ r (register k 2) ∧
-      BodyFrame base r out := by
-  have hk5 : 5 ≤ k + 1 := by omega
-  have hfb := work_toBody hf
-  obtain ⟨time, out, hex, ho, hc, hframe⟩ := hp er env next input middle (by omega)
-    (by intro i; exact ⟨(he i).1, by have := (he i).2; omega⟩) hk
-    (by intro i; rw [hfb.env er he hk5 i]; exact hv i)
-    ((hfb.input hb hk5).trans hin) ((hfb.scratch hb hk5).trans hs)
-  refine ⟨time, out, hex, ?_, ?_, hfb.trans (hframe.weaken hn)⟩
-  · rw [ho, work_output hf hb hk5]
-  · rw [hc, work_count hf hb hk5]
-
-theorem eval_work_pair {n k : Nat} (left right : NumExpr n)
-    (er : Fin n → Fin (k + 1)) (env : Env n) (base : Nat) (r : Registers k)
-    (hb : 5 ≤ base) (he : ∀ i, 5 ≤ (er i).val ∧ (er i).val < base)
-    (hk : base + 2 + max (numSpace left) (numSpace right) ≤ k + 1)
-    (hv : ∀ i, r (er i) = List.replicate (env i) true) (hs : r (register k 3) = []) :
-    ∃ time out,
-      Exec (.seq (compileNum er (register k base) (base + 2) left)
-        (compileNum er (register k (base + 1)) (base + 2) right)) r time (true, out) ∧
-      out (register k base) = List.replicate (left.eval env) true ∧
-      out (register k (base + 1)) = List.replicate (right.eval env) true ∧ WorkFrame base r out := by
-  have hk5 : 5 ≤ k + 1 := by omega
-  have hbase : base < k + 1 := by omega
-  have hbase' : base + 1 < k + 1 := by omega
-  obtain ⟨lt, middle, lex, lval, _, lf⟩ := eval_work_num left er env base base (base + 2) r
-    hb (by omega) (by omega) he
-    (by have := Nat.le_max_left (numSpace left) (numSpace right); omega) hv hs
-  have lfb := work_toBody lf
-  obtain ⟨rt, out, rex, rval, rnum, rf⟩ := eval_work_num right er env base (base + 1) (base + 2) middle
-    hb (by omega) (by omega) he
-    (by have := Nat.le_max_right (numSpace left) (numSpace right); omega)
-    (by intro i; rw [lfb.env er he hk5 i]; exact hv i)
-    ((lfb.scratch hb hk5).trans hs)
-  refine ⟨lt + rt, out, Exec.seq lex rex, ?_, rval, lf.trans rf⟩
-  rw [rnum (register k base) (by rw [register_val hbase] <;> omega)
-    (register_ne hbase hbase' (by omega)) (register_ne hbase (by omega) (by omega))]
-  exact lval
-
-theorem compile_ifLe_correct {n : Nat} (left right : NumExpr n) (yes no : ClauseProgram n)
-    (hy : BodyCorrect yes) (hn : BodyCorrect no) : BodyCorrect (.ifLe left right yes no) := by
-  intro k er env base input r hb he hk hv hin hs
-  have hsize : base + (2 + max (max (numSpace left) (numSpace right))
-      (max (programSpace yes) (programSpace no))) ≤ k + 1 := hk
-  have hspaceNum := Nat.le_max_left (max (numSpace left) (numSpace right))
-    (max (programSpace yes) (programSpace no))
-  have hspaceBody := Nat.le_max_right (max (numSpace left) (numSpace right))
-    (max (programSpace yes) (programSpace no))
-  have hyes : base + 2 + programSpace yes ≤ k + 1 := by
-    have := Nat.le_max_left (programSpace yes) (programSpace no); omega
-  have hno : base + 2 + programSpace no ≤ k + 1 := by
-    have := Nat.le_max_right (programSpace yes) (programSpace no); omega
-  have hbase : base < k + 1 := by omega
-  have hbase' : base + 1 < k + 1 := by omega
-  have hrightleft : register k (base + 1) ≠ register k base := register_ne hbase' hbase (by omega)
-  obtain ⟨nt, nums, nex, lval, rval, nf⟩ := eval_work_pair left right er env base r hb he
-    (by omega) hv hs
-  let compared := StackMachine.set (StackMachine.set nums (register k (base + 1)) [])
-    (register k base) ((nums (register k base)).drop (right.eval env))
-  have compareExec : Exec (subtractCounter (register k (base + 1)) (register k base)) nums
-      (3 * right.eval env + 2) (true, compared) :=
-    exec_subtractCounter _ _ hrightleft _ nums rval
-  have compareFrame : WorkFrame base nums compared :=
-    (Frame.set nums [] (Or.inr (Or.inr (by rw [register_val hbase'] <;> omega)))).trans
-      (Frame.set _ _ (Or.inr (Or.inr (by rw [register_val hbase] <;> omega))))
-  have fullFrame := nf.trans compareFrame
-  have comparedValue : compared (register k base) =
-      List.replicate (left.eval env - right.eval env) true := by
-    simp [compared, lval]
-  by_cases hle : left.eval env ≤ right.eval env
-  · obtain ⟨bt, out, bex, bo, bc, bf⟩ := body_after_work yes hy er env base (base + 2) input
-      r compared hb (by omega) he hyes hv hin hs fullFrame
-    have hnil : compared (register k base) = [] := by rw [comparedValue]; simp [Nat.sub_eq_zero_of_le hle]
-    have hbranch := Exec.branchEmpty (zero := compileBody er (base + 2) no)
-      (one := compileBody er (base + 2) no) hnil bex
-    refine ⟨_, out, exec_seq_assoc nex (Exec.seq compareExec hbranch), ?_, ?_, bf⟩
-    · simpa [ClauseProgram.emit, hle] using bo
-    · simpa [ClauseProgram.emit, hle] using bc
-  · obtain ⟨bt, out, bex, bo, bc, bf⟩ := body_after_work no hn er env base (base + 2) input
-      r compared hb (by omega) he hno hv hin hs fullFrame
-    have hpos : 0 < left.eval env - right.eval env := by omega
-    have hcons : compared (register k base) = true ::
-        List.replicate (left.eval env - right.eval env - 1) true := by
-      rw [comparedValue]
-      have hsucc : left.eval env - right.eval env = (left.eval env - right.eval env - 1) + 1 := by omega
-      rw [hsucc, List.replicate_succ]
-      congr 1
-    have hbranch := Exec.branchOne (empty := compileBody er (base + 2) yes)
-      (zero := compileBody er (base + 2) no) hcons bex
-    refine ⟨_, out, exec_seq_assoc nex (Exec.seq compareExec hbranch), ?_, ?_, bf⟩
-    · simpa [ClauseProgram.emit, hle] using bo
-    · simpa [ClauseProgram.emit, hle] using bc
-
-theorem compile_ifInput_correct {n : Nat} (index : NumExpr n)
-    (empty zero one : ClauseProgram n) (hemp : BodyCorrect empty)
-    (hz : BodyCorrect zero) (ho : BodyCorrect one) : BodyCorrect (.ifInput index empty zero one) := by
-  intro k er env base input r hb he hk hv hin hs
-  have hsize : base + (2 + max (numSpace index)
-      (max (programSpace empty) (max (programSpace zero) (programSpace one)))) ≤ k + 1 := hk
-  have hspaceNum := Nat.le_max_left (numSpace index)
-    (max (programSpace empty) (max (programSpace zero) (programSpace one)))
-  have hspaceBody := Nat.le_max_right (numSpace index)
-    (max (programSpace empty) (max (programSpace zero) (programSpace one)))
-  have hempty : base + 2 + programSpace empty ≤ k + 1 := by
-    have := Nat.le_max_left (programSpace empty) (max (programSpace zero) (programSpace one)); omega
-  have hzero : base + 2 + programSpace zero ≤ k + 1 := by
-    have := Nat.le_max_right (programSpace empty) (max (programSpace zero) (programSpace one))
-    have := Nat.le_max_left (programSpace zero) (programSpace one); omega
-  have hone : base + 2 + programSpace one ≤ k + 1 := by
-    have := Nat.le_max_right (programSpace empty) (max (programSpace zero) (programSpace one))
-    have := Nat.le_max_right (programSpace zero) (programSpace one); omega
-  have hk5 : 5 ≤ k + 1 := by omega
-  have hbase : base < k + 1 := by omega
-  have hbase' : base + 1 < k + 1 := by omega
-  have hnextbase : register k (base + 1) ≠ register k base := register_ne hbase' hbase (by omega)
-  obtain ⟨nt, nums, nex, nval, _, nf⟩ := eval_work_num index er env base base (base + 2) r
-    hb (by omega) (by omega) he (by omega) hv hs
-  let copied := StackMachine.set nums (register k (base + 1)) (nums (register k 1))
-  have copyExec : Exec (.copy (register k 1) (register k (base + 1)) (register k 3)) nums
-      _ (true, copied) := Exec.copy
-    (register_ne (by omega) hbase' (by omega))
-    (register_ne (by omega) (by omega) (by omega))
-    (register_ne hbase' (by omega) (by omega))
-    (((work_toBody nf).scratch hb hk5).trans hs)
-  have copyFrame : WorkFrame base nums copied :=
-    Frame.set nums _ (Or.inr (Or.inr (by rw [register_val hbase'] <;> omega)))
-  have copyCount : copied (register k base) = List.replicate (index.eval env) true := by
-    simp [copied, Ne.symm hnextbase, nval]
-  let inspected := StackMachine.set (StackMachine.set copied (register k base) [])
-    (register k (base + 1)) ((copied (register k (base + 1))).drop (index.eval env))
-  have inspectExec : Exec (subtractCounter (register k base) (register k (base + 1))) copied
-      (3 * index.eval env + 2) (true, inspected) :=
-    exec_subtractCounter _ _ (Ne.symm hnextbase) _ copied copyCount
-  have inspectFrame : WorkFrame base copied inspected :=
-    (Frame.set copied [] (Or.inr (Or.inr (by rw [register_val hbase] <;> omega)))).trans
-      (Frame.set _ _ (Or.inr (Or.inr (by rw [register_val hbase'] <;> omega))))
-  have fullFrame := nf.trans (copyFrame.trans inspectFrame)
-  have inspectedValue : inspected (register k (base + 1)) = input.drop (index.eval env) := by
-    simp [inspected, copied, (work_toBody nf).input hb hk5, hin]
-  cases hdrop : input.drop (index.eval env) with
-  | nil =>
-      have hget : input[index.eval env]? = none := by
-        rw [← List.head?_drop, hdrop]; rfl
-      obtain ⟨bt, out, bex, bo, bc, bf⟩ := body_after_work empty hemp er env base (base + 2) input
-        r inspected hb (by omega) he hempty hv hin hs fullFrame
-      have hbranch := Exec.branchEmpty (zero := compileBody er (base + 2) zero)
-        (one := compileBody er (base + 2) one) (inspectedValue.trans hdrop) bex
-      refine ⟨_, out, Exec.seq nex (Exec.seq copyExec (Exec.seq inspectExec hbranch)), ?_, ?_, bf⟩
-      · simpa [ClauseProgram.emit, hget] using bo
-      · simpa [ClauseProgram.emit, hget] using bc
-  | cons bit tail =>
-      cases bit with
-      | false =>
-          have hget : input[index.eval env]? = some false := by
-            rw [← List.head?_drop, hdrop]; rfl
-          obtain ⟨bt, out, bex, bo, bc, bf⟩ := body_after_work zero hz er env base (base + 2) input
-            r inspected hb (by omega) he hzero hv hin hs fullFrame
-          have hbranch := Exec.branchZero (empty := compileBody er (base + 2) empty)
-            (one := compileBody er (base + 2) one) (inspectedValue.trans hdrop) bex
-          refine ⟨_, out, Exec.seq nex (Exec.seq copyExec (Exec.seq inspectExec hbranch)), ?_, ?_, bf⟩
-          · simpa [ClauseProgram.emit, hget] using bo
-          · simpa [ClauseProgram.emit, hget] using bc
-      | true =>
-          have hget : input[index.eval env]? = some true := by
-            rw [← List.head?_drop, hdrop]; rfl
-          obtain ⟨bt, out, bex, bo, bc, bf⟩ := body_after_work one ho er env base (base + 2) input
-            r inspected hb (by omega) he hone hv hin hs fullFrame
-          have hbranch := Exec.branchOne (empty := compileBody er (base + 2) empty)
-            (zero := compileBody er (base + 2) zero) (inspectedValue.trans hdrop) bex
-          refine ⟨_, out, Exec.seq nex (Exec.seq copyExec (Exec.seq inspectExec hbranch)), ?_, ?_, bf⟩
-          · simpa [ClauseProgram.emit, hget] using bo
-          · simpa [ClauseProgram.emit, hget] using bc
-
-end Complexity.StackTableauEmitterCompile
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/StackTableauEmitterCorrect.lean` (module `CobhamLean.Vendor.Complexity.StackTableauEmitterCorrect`). Core-only source: compatibility preamble. 1 proof-step rewrite(s). -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/StackTableauEmitterCorrect.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-@[expose] public section
-
-namespace Complexity.StackTableauEmitterCompile
-
-open StackTableauEmitter
-open StackTableauProgram (Command Exec)
-open StackMachine (Registers)
-
-/-- Structural soundness of every clause-emitter program. -/
-theorem compileBody_correct {n : Nat} (program : ClauseProgram n) : BodyCorrect program := by
-  induction program with
-  | clause literals => exact compile_clause_correct literals
-  | seq first second ihf ihs => exact compile_seq_correct first second ihf ihs
-  | forDown bound body ih => exact compile_forDown_correct bound body ih
-  | ifLe left right yes no ihy ihn => exact compile_ifLe_correct left right yes no ihy ihn
-  | ifInput index empty zero one ihe ihz iho => exact compile_ifInput_correct index empty zero one ihe ihz iho
-
-/-- Actual elementary-stack executions determine a unique result, even with
-different successful fuel bounds. -/
-theorem exec_result_unique {k : Nat} {p : Command k} {r : Registers k}
-    {t s : Nat} {result result'} (h : Exec p r t result) (h' : Exec p r s result') :
-    result = result' :=
-  StackMachine.run_deterministic (StackTableauProgram.machine p)
-    ⟨(StackTableauProgram.machine p).start, r⟩ h.machine_run h'.machine_run
-
-/-- The concrete compiler terminates and serializes precisely the emitter's
-CNF. This theorem establishes semantics; the later cost theorem bounds fuel. -/
-theorem machine_correct (program : ClauseProgram 1) (input : SAT.Word) :
-    ∃ time out, StackMachine.runInput (machine program) time input = some (true, out) ∧
-      out 0 = SAT.encode (program.emit input (fun _ => input.length)) := by
-  let k := 6 + programSpace program
-  let r : Registers k := fun j => if j = 0 then input else []
-  have hk : 6 ≤ k := by dsimp [k]; omega
-  have h01 : register k 0 ≠ register k 1 := register_ne (by omega) (by omega) (by omega)
-  have h03 : register k 0 ≠ register k 3 := register_ne (by omega) (by omega) (by omega)
-  have h13 : register k 1 ≠ register k 3 := register_ne (by omega) (by omega) (by omega)
-  have h15 : register k 1 ≠ register k 5 := register_ne (by omega) (by omega) (by omega)
-  have h53 : register k 5 ≠ register k 3 := register_ne (by omega) (by omega) (by omega)
-  have hz : register k 0 = 0 := by apply Fin.ext; exact register_val (by omega)
-  have hval {a : Nat} (ha : a < k + 1) : (register k a).val = a := register_val ha
-  have hr {a : Nat} (ha : a < k + 1) : r (register k a) = if a = 0 then input else [] := by
-    simp only [r]
-    congr 1
-    apply propext
-    constructor
-    · intro h; have := congrArg Fin.val h; simpa [hval ha] using this
-    · intro h; subst a; exact hz
-  let copied := StackMachine.set r (register k 1) (r (register k 0))
-  have hc : Exec (.copy (register k 0) (register k 1) (register k 3)) r _ (true, copied) :=
-    Exec.copy h01 h03 h13 (by rw [hr (by omega)]; rfl)
-  let cleared := StackMachine.set copied (register k 0) []
-  have hclear : Exec (.clear (register k 0)) copied _ (true, cleared) := Exec.clear _ _
-  have hsc : cleared (register k 3) = [] := by
-    simp [cleared, copied, Ne.symm h03, Ne.symm h13, hr (a := 3) (by omega)]
-  let ready := StackMachine.set cleared (register k 5) (List.replicate (cleared (register k 1)).length true)
-  have hlen : Exec (.length (register k 1) (register k 5) (register k 3)) cleared _ (true, ready) :=
-    Exec.length h15 h13 h53 hsc
-  have hinput : ready (register k 1) = input := by
-    simp [ready, cleared, copied, h15, Ne.symm h01, hr (a := 0) (by omega)]
-  have henv : ∀ i : Fin 1, ready ((fun _ => register k 5) i) = List.replicate input.length true := by
-    intro i
-    simp [ready, cleared, copied, Ne.symm h01, hr (a := 0) (by omega)]
-  have hsready : ready (register k 3) = [] := by simp [ready, Ne.symm h53, hsc]
-  have houtready : ready (register k 0) = [] := by
-    simp [ready, cleared, register_ne (k := k) (a := 0) (b := 5) (by omega) (by omega) (by omega)]
-  have hcountready : ready (register k 2) = [] := by
-    simp [ready, cleared, copied,
-      register_ne (k := k) (a := 2) (b := 5) (by omega) (by omega) (by omega),
-      register_ne (k := k) (a := 2) (b := 0) (by omega) (by omega) (by omega),
-      register_ne (k := k) (a := 2) (b := 1) (by omega) (by omega) (by omega), hr (a := 2) (by omega)]
-  obtain ⟨bt, bodyout, bex, bo, bc, bf⟩ := compileBody_correct program (fun _ => register k 5)
-    (fun _ => input.length) 6 input ready (by omega)
-    (by intro i; rw [register_val (by omega)] <;> omega) (by dsimp [k]; omega) henv hinput hsready
-  have hbsc : bodyout (register k 3) = [] := (bf.scratch (by omega) (by omega)).trans hsready
-  have header := Exec.prependNat
-    (register_ne (k := k) (a := 2) (b := 0) (by omega) (by omega) (by omega))
-    (register_ne (k := k) (a := 2) (b := 3) (by omega) (by omega) (by omega)) h03 hbsc
-  have hex := Exec.seq hc (Exec.seq hclear (Exec.seq hlen (Exec.seq bex header)))
-  refine ⟨_, _, hex.machine_run, ?_⟩
-  change StackMachine.set bodyout (register k 0)
-    (SAT.writeNat (bodyout (register k 2)).length ++ bodyout (register k 0)) (0 : Fin (k + 1)) = _
-  rw [← hz]
-  simp only [StackMachine.set_same]
-  rw [bc, bo, hcountready, houtready]
-  simp [SAT.encode, SAT.writeList]
-
-end Complexity.StackTableauEmitterCompile
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/StackTableauNumBounds.lean` (module `CobhamLean.Vendor.Complexity.StackTableauNumBounds`). Core-only source: compatibility preamble. 9 proof-step rewrite(s). -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/StackTableauNumBounds.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-/-!
-Quantitative execution of numeric expressions. Output bytes and the emitted
-clause counter are excluded from the work capacity: arithmetic never reads
-those registers. Every bound counts the actual stack macro instructions.
--/
-
-@[expose] public section
-
-namespace Complexity.StackTableauEmitterCompile
-
-open StackTableauEmitter
-open StackTableauProgram (Command Exec)
-open StackMachine (Registers)
-
-set_option backward.isDefEq.respectTransparency false
-
-def WorkBound {k : Nat} (r : Registers k) (capacity : Nat) : Prop :=
-  ∀ j, j.val ≠ 0 → j.val ≠ 2 → (r j).length ≤ capacity
-
-theorem WorkBound.set {k C : Nat} {r : Registers k} (h : WorkBound r C)
-    (j : Fin (k + 1)) (xs : List Bool) (hx : xs.length ≤ C) :
-    WorkBound (StackMachine.set r j xs) C := by
-  intro a h0 h2
-  by_cases ha : a = j
-  · subst a; simpa using hx
-  · simpa [StackMachine.set, ha] using h a h0 h2
-
-theorem WorkBound.set_output {k C : Nat} {r : Registers k} (h : WorkBound r C)
-    (j : Fin (k + 1)) (xs : List Bool) (hj : j.val = 0 ∨ j.val = 2) :
-    WorkBound (StackMachine.set r j xs) C := by
-  intro a h0 h2
-  have ha : a ≠ j := by intro heq; subst a; rcases hj with hj | hj <;> contradiction
-  simpa [StackMachine.set, ha] using h a h0 h2
-
-theorem WorkBound.register {k C index : Nat} {r : Registers k} (h : WorkBound r C)
-    (hi : index < k + 1) (h0 : index ≠ 0) (h2 : index ≠ 2) :
-    (r (register k index)).length ≤ C :=
-  h _ (by simpa only [register_val hi]) (by simpa only [register_val hi])
-
-/-- Every intermediate arithmetic result, not just the final value, fits. -/
-def NumFits {n : Nat} : NumExpr n → Env n → Nat → Prop
-  | .var i, env, C => env i ≤ C
-  | .const value, _, C => value ≤ C
-  | .pred value, env, C => NumFits value env C
-  | .add left right, env, C =>
-      NumFits left env C ∧ NumFits right env C ∧ left.eval env + right.eval env ≤ C
-  | .mul left right, env, C =>
-      NumFits left env C ∧ NumFits right env C ∧ left.eval env * right.eval env ≤ C
-  | .sub left right, env, C => NumFits left env C ∧ NumFits right env C
-
-theorem NumFits.value {n C : Nat} {e : NumExpr n} {env : Env n} (h : NumFits e env C) :
-    e.eval env ≤ C := by
-  induction e with
-  | var i => exact h
-  | const v => exact h
-  | pred e ih => have he := ih h; simp only [NumExpr.eval]; omega
-  | add a b _ _ => exact h.2.2
-  | mul a b _ _ => exact h.2.2
-  | sub a b ih _ => have ha := ih h.1; simp only [NumExpr.eval]; omega
-
-def numNodes {n : Nat} : NumExpr n → Nat
-  | .var _ | .const _ => 1
-  | .pred e => numNodes e + 1
-  | .add a b | .mul a b | .sub a b => numNodes a + numNodes b + 1
-
-def numUnit (C : Nat) : Nat := 20 * (C + 1) ^ 2
-
-def numCost {n : Nat} (e : NumExpr n) (C : Nat) : Nat := numNodes e * numUnit C
-
-theorem numUnit_linear (C : Nat) : 20 * C + 20 ≤ numUnit C := by
-  have hp : C + 1 ≤ (C + 1) ^ 2 := Nat.le_pow (by decide)
-  have h := Nat.mul_le_mul_left 20 hp
-  simpa [numUnit, Nat.mul_add] using h
-
-theorem numUnit_multiply (C : Nat) : 2 * C + 5 * C + C * (5 * C + 5) + 10 ≤ numUnit C := by
-  simp only [numUnit, Nat.pow_succ, Nat.pow_zero, Nat.one_mul, Nat.mul_add, Nat.add_mul,
-    Nat.mul_one, Nat.one_mul]
-  have hm : C * (5 * C) = 5 * (C * C) := Nat.mul_left_comm C 5 C
-  rw [hm]
-  omega
-
-/-- A syntax-dependent bound on all intermediate values, as a polynomial in
-one common bound on the lexical environment. -/
-def numBound {n : Nat} : NumExpr n → Nat → Nat
-  | .var _, V => V
-  | .const v, _ => v
-  | .pred e, V => numBound e V
-  | .add a b, V => numBound a V + numBound b V
-  | .sub a b, V => numBound a V + numBound b V
-  | .mul a b, V => (numBound a V + 1) * (numBound b V + 1)
-
-theorem polynomialBound_numBound {n : Nat} (e : NumExpr n) : PolynomialBound (numBound e) := by
-  induction e with
-  | var i => exact PolynomialBound.identity
-  | const v => exact PolynomialBound.constant v
-  | pred e ih => exact ih
-  | add a b ih jh => exact ih.add jh
-  | sub a b ih jh => exact ih.add jh
-  | mul a b ih jh => exact (ih.add (PolynomialBound.constant 1)).mul (jh.add (PolynomialBound.constant 1))
-
-theorem polynomialBound_numCost {n : Nat} (e : NumExpr n) {capacity : Nat → Nat}
-    (h : PolynomialBound capacity) : PolynomialBound (fun N => numCost e (capacity N)) :=
-  (PolynomialBound.constant (numNodes e)).mul
-    ((PolynomialBound.constant 20).mul ((h.add (PolynomialBound.constant 1)).pow 2))
-
-theorem numFits_of_bound {n : Nat} (e : NumExpr n) (env : Env n) (V C : Nat)
-    (he : ∀ i, env i ≤ V) (hC : numBound e V ≤ C) : NumFits e env C := by
-  induction e generalizing C with
-  | var i => exact Nat.le_trans (he i) hC
-  | const v => exact hC
-  | pred e ih => exact ih C hC
-  | add a b ih jh =>
-    have ha : numBound a V ≤ C := by change numBound a V + numBound b V ≤ C at hC; omega
-    have hb : numBound b V ≤ C := by change numBound a V + numBound b V ≤ C at hC; omega
-    have hva := (ih (numBound a V) (Nat.le_refl _)).value
-    have hvb := (jh (numBound b V) (Nat.le_refl _)).value
-    exact ⟨ih C ha, jh C hb, Nat.le_trans (Nat.add_le_add hva hvb) hC⟩
-  | sub a b ih jh =>
-    exact ⟨ih C (by change numBound a V + numBound b V ≤ C at hC; omega),
-      jh C (by change numBound a V + numBound b V ≤ C at hC; omega)⟩
-  | mul a b ih jh =>
-    have hab : numBound a V * numBound b V + numBound a V + numBound b V + 1 ≤ C := by
-      simpa [numBound, Nat.add_mul, Nat.mul_add, Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using hC
-    have ha : numBound a V ≤ C := by omega
-    have hb : numBound b V ≤ C := by omega
-    have hva := (ih (numBound a V) (Nat.le_refl _)).value
-    have hvb := (jh (numBound b V) (Nat.le_refl _)).value
-    exact ⟨ih C ha, jh C hb, Nat.le_trans (Nat.mul_le_mul hva hvb) (by omega)⟩
-
-def NumBounded {n : Nat} (expression : NumExpr n) : Prop :=
-  ∀ {k : Nat} (envRegisters : Fin n → Fin (k + 1)) (env : Env n)
-    (dst : Fin (k + 1)) (base : Nat) (r : Registers k),
-    5 ≤ dst.val → dst.val < base →
-    (∀ i, 5 ≤ (envRegisters i).val ∧ (envRegisters i).val < base ∧ envRegisters i ≠ dst) →
-    base + numSpace expression ≤ k + 1 →
-    (∀ i, r (envRegisters i) = List.replicate (env i) true) →
-    r (register k 3) = [] →
-    ∀ C : Nat, NumFits expression env C → WorkBound r C →
-    ∃ time out, Exec (compileNum envRegisters dst base expression) r time (true, out) ∧
-      out dst = List.replicate (expression.eval env) true ∧ Frame base dst r out ∧
-      time ≤ numCost expression C ∧ WorkBound out C
-
-/-- Both operands are evaluated into disjoint fresh registers. -/
-theorem eval_operands_bounded {n : Nat} (left right : NumExpr n)
-    (hl : NumBounded left) (hr : NumBounded right)
-    {k : Nat} (envRegisters : Fin n → Fin (k + 1)) (env : Env n)
-    (dst : Fin (k + 1)) (base : Nat) (r : Registers k)
-    (hd : 5 ≤ dst.val) (hdb : dst.val < base)
-    (he : ∀ i, 5 ≤ (envRegisters i).val ∧ (envRegisters i).val < base ∧ envRegisters i ≠ dst)
-    (hk : base + (2 + max (numSpace left) (numSpace right)) ≤ k + 1)
-    (hv : ∀ i, r (envRegisters i) = List.replicate (env i) true)
-    (hs : r (register k 3) = []) (C : Nat)
-    (hfits : NumFits left env C ∧ NumFits right env C) (hw : WorkBound r C) :
-    ∃ time out,
-      Exec (.seq (compileNum envRegisters (register k base) (base + 2) left)
-        (compileNum envRegisters (register k (base + 1)) (base + 2) right)) r time (true, out) ∧
-      out (register k base) = List.replicate (left.eval env) true ∧
-      out (register k (base + 1)) = List.replicate (right.eval env) true ∧
-      out (register k 3) = [] ∧ Frame base dst r out ∧
-      time ≤ numCost left C + numCost right C ∧ WorkBound out C := by
-  have hb : 5 ≤ base := by omega
-  have hbase : base < k + 1 := by omega
-  have hbase' : base + 1 < k + 1 := by omega
-  have ht : 5 ≤ k + 1 := by omega
-  have henvLeft : ∀ i, 5 ≤ (envRegisters i).val ∧
-      (envRegisters i).val < base + 2 ∧ envRegisters i ≠ register k base := by
-    intro i
-    rcases he i with ⟨hi, hib, _⟩
-    refine ⟨hi, by omega, ?_⟩
-    intro heq
-    have heq' := congrArg Fin.val heq
-    rw [register_val hbase] at heq'
-    omega
-  obtain ⟨ltime, middle, lexec, lval, lframe, lbound, lwork⟩ :=
-    hl envRegisters env (register k base) (base + 2) r
-      (by rw [register_val hbase] <;> omega) (by rw [register_val hbase] <;> omega)
-      henvLeft (by have := Nat.le_max_left (numSpace left) (numSpace right); omega) hv hs C hfits.1 hw
-  have hs' : middle (register k 3) = [] :=
-    (frame_scratch lframe (by omega) (by rw [register_val hbase] <;> omega) ht).trans hs
-  have hv' : ∀ i, middle (envRegisters i) = List.replicate (env i) true := by
-    intro i
-    rw [lframe (envRegisters i) (henvLeft i).2.1 (henvLeft i).2.2]
-    · exact hv i
-    · intro heq
-      have heq' := congrArg Fin.val heq
-      rw [register_val (by omega)] at heq'
-      have := (he i).1
-      omega
-  have henvRight : ∀ i, 5 ≤ (envRegisters i).val ∧
-      (envRegisters i).val < base + 2 ∧ envRegisters i ≠ register k (base + 1) := by
-    intro i
-    rcases he i with ⟨hi, hib, _⟩
-    refine ⟨hi, by omega, ?_⟩
-    intro heq
-    have heq' := congrArg Fin.val heq
-    rw [register_val hbase'] at heq'
-    omega
-  obtain ⟨rtime, out, rexec, rval, rframe, rbound, rwork⟩ :=
-    hr envRegisters env (register k (base + 1)) (base + 2) middle
-      (by rw [register_val hbase'] <;> omega) (by rw [register_val hbase'] <;> omega)
-      henvRight (by have := Nat.le_max_right (numSpace left) (numSpace right); omega) hv' hs' C hfits.2 lwork
-  refine ⟨ltime + rtime, out, Exec.seq lexec rexec, ?_, rval, ?_, ?_, Nat.add_le_add lbound rbound, rwork⟩
-  · rw [rframe (register k base) (by rw [register_val hbase] <;> omega)
-      (register_ne hbase hbase' (by omega)) (register_ne hbase (by omega) (by omega))]
-    exact lval
-  · exact (frame_scratch rframe (by omega) (by rw [register_val hbase'] <;> omega) ht).trans hs'
-  · exact (lframe.weaken (by omega) (Or.inr (by rw [register_val hbase] <;> omega))).trans
-      (rframe.weaken (by omega) (Or.inr (by rw [register_val hbase'] <;> omega)))
-
-
-theorem compileNum_bounded {n : Nat} (expression : NumExpr n) : NumBounded expression := by
-  induction expression with
-  | var index =>
-      intro k envRegisters env dst base r hd hdb he hk hv hs C hfits hw
-      have hdt : dst ≠ register k 3 := Ne.symm (register_ne_fin (by omega) (by omega))
-      have hit : envRegisters index ≠ register k 3 := by
-        apply Ne.symm (register_ne_fin (by omega) _)
-        have := (he index).1
-        omega
-      refine ⟨_, _, Exec.copy (he index).2.2 hit hdt hs, ?_, ?_, ?_, ?_⟩
-      · simpa [NumExpr.eval] using hv index
-      · exact Frame.set r _ (Or.inl rfl)
-      · have hdlen := hw dst (by omega) (by omega)
-        have hslen : (r (envRegisters index)).length ≤ C := by
-          rw [hv index]; simpa [NumFits] using hfits
-        have hu := numUnit_linear C
-        simp only [numCost, numNodes, Nat.one_mul]
-        omega
-      · apply hw.set
-        rw [hv index]; simpa [NumFits] using hfits
-  | const value =>
-      intro k envRegisters env dst base r hd hdb he hk hv hs C hfits hw
-      refine ⟨_, _, exec_constant dst value r, ?_, ?_, ?_, ?_⟩
-      · simp [NumExpr.eval]
-      · exact Frame.set r _ (Or.inl rfl)
-      · have hdlen := hw dst (by omega) (by omega)
-        have hu := numUnit_linear C
-        change value ≤ C at hfits
-        simp only [numCost, numNodes, Nat.one_mul]
-        omega
-      · apply hw.set
-        simpa [NumFits] using hfits
-  | pred value ih =>
-      intro k envRegisters env dst base r hd hdb he hk hv hs C hfits hw
-      obtain ⟨t, middle, hex, hval, hframe, ht, hm⟩ := ih envRegisters env dst base r hd hdb he hk hv hs C hfits hw
-      refine ⟨_, _, Exec.seq hex (Exec.pop dst middle), ?_, ?_, ?_, ?_⟩
-      · simp [NumExpr.eval, hval]
-      · exact hframe.trans (Frame.set middle _ (Or.inl rfl))
-      · have hu := numUnit_linear C
-        simp only [numCost, numNodes, Nat.add_mul, Nat.one_mul] at ht ⊢
-        omega
-      · apply hm.set
-        have hh := hm dst (by omega) (by omega)
-        simpa only [List.length_tail] using Nat.le_trans (Nat.sub_le _ 1) hh
-  | add left right ihl ihr =>
-      intro k envRegisters env dst base r hd hdb he hk hv hs C hfits hw
-      obtain ⟨t, middle, hex, hl, hr, hscratch, hf, ht, hwk⟩ :=
-        eval_operands_bounded left right ihl ihr envRegisters env dst base r hd hdb he hk hv hs C ⟨hfits.1, hfits.2.1⟩ hw
-      have hleft : base < k + 1 := by change base + (2 + _) ≤ k + 1 at hk; omega
-      have hright : base + 1 < k + 1 := by change base + (2 + _) ≤ k + 1 at hk; omega
-      have hld : register k base ≠ dst := register_ne_fin hleft (by omega)
-      have hrd : register k (base + 1) ≠ dst := register_ne_fin hright (by omega)
-      have hls : register k base ≠ register k 3 := register_ne hleft (by omega) (by omega)
-      have hrs : register k (base + 1) ≠ register k 3 := register_ne hright (by omega) (by omega)
-      have hds : dst ≠ register k 3 := Ne.symm (register_ne_fin (by omega) (by omega))
-      let copied := StackMachine.set middle dst (middle (register k base))
-      have hcopy : Exec (.copy (register k base) dst (register k 3)) middle _ (true, copied) :=
-        Exec.copy hld hls hds hscratch
-      have hsc : copied (register k 3) = [] := by simp [copied, Ne.symm hds, hscratch]
-      have hadd := Exec.add hrd hrs hds hsc
-      refine ⟨_, _, exec_seq_assoc hex (Exec.seq hcopy hadd), ?_, ?_, ?_, ?_⟩
-      · simp [copied, hrd, hr, hl, NumExpr.eval, Nat.add_comm]
-      · exact hf.trans ((Frame.set middle _ (Or.inl rfl)).trans
-          (Frame.set copied _ (Or.inl rfl)))
-      · have hdlen := hwk dst (by omega) (by omega)
-        have hlfit := hfits.1.value
-        have hrfit := hfits.2.1.value
-        have hu := numUnit_linear C
-        simp only [numCost, numNodes, Nat.add_mul, Nat.one_mul] at ht ⊢
-        simp only [copied, StackMachine.set_other _ hrd, hl, hr, List.length_replicate]
-        omega
-      · have hcopied : WorkBound copied C := hwk.set _ _ (by
-          rw [hl]; simpa using hfits.1.value)
-        apply hcopied.set
-        simp only [copied, StackMachine.set_same, StackMachine.set_other _ hrd,
-          hl, hr, List.length_append, List.length_replicate]
-        have hh := hfits.2.2
-        omega
-  | mul left right ihl ihr =>
-      intro k envRegisters env dst base r hd hdb he hk hv hs C hfits hw
-      obtain ⟨t, middle, hex, hl, hr, hscratch, hf, ht, hwk⟩ :=
-        eval_operands_bounded left right ihl ihr envRegisters env dst base r hd hdb he hk hv hs C ⟨hfits.1, hfits.2.1⟩ hw
-      have hleft : base < k + 1 := by change base + (2 + _) ≤ k + 1 at hk; omega
-      have hright : base + 1 < k + 1 := by change base + (2 + _) ≤ k + 1 at hk; omega
-      have hld : register k base ≠ dst := register_ne_fin hleft (by omega)
-      have hrd : register k (base + 1) ≠ dst := register_ne_fin hright (by omega)
-      have hls : register k base ≠ register k 3 := register_ne hleft (by omega) (by omega)
-      have hrs : register k (base + 1) ≠ register k 3 := register_ne hright (by omega) (by omega)
-      have hds : dst ≠ register k 3 := Ne.symm (register_ne_fin (by omega) (by omega))
-      have hcl : register k 4 ≠ register k base := register_ne (by omega) hleft (by omega)
-      have hcd : register k 4 ≠ dst := register_ne_fin (by omega) (by omega)
-      have hcs : register k 4 ≠ register k 3 := register_ne (by omega) (by omega) (by omega)
-      have hrc : register k (base + 1) ≠ register k 4 := register_ne hright (by omega) (by omega)
-      have hm := Exec.multiply hld hls hds hcl hcd hcs hrc hrs hrd hscratch hr
-      refine ⟨_, _, exec_seq_assoc hex hm, ?_, ?_, ?_, ?_⟩
-      · simp [NumExpr.eval, hl, Nat.mul_comm]
-      · exact hf.trans ((Frame.set middle _ (Or.inr (Or.inl rfl))).trans
-          (Frame.set _ _ (Or.inl rfl)))
-      · have hdlen := hwk dst (by omega) (by omega)
-        have hclen := hwk.register (index := 4) (by omega) (by omega) (by omega)
-        have hlfit := hfits.1.value
-        have hrfit := hfits.2.1.value
-        have hmul := Nat.mul_le_mul hrfit (Nat.add_le_add_right (Nat.mul_le_mul_left 5 hlfit) 5)
-        have hu := numUnit_multiply C
-        simp only [numCost, numNodes, Nat.add_mul, Nat.one_mul] at ht ⊢
-        simp only [hl, List.length_replicate]
-        omega
-      · apply (hwk.set (register k 4) [] (by simp)).set
-        simp only [List.length_replicate, hl]
-        have hh := hfits.2.2
-        simpa only [Nat.mul_comm] using hh
-  | sub left right ihl ihr =>
-      intro k envRegisters env dst base r hd hdb he hk hv hs C hfits hw
-      obtain ⟨t, middle, hex, hl, hr, hscratch, hf, ht, hwk⟩ :=
-        eval_operands_bounded left right ihl ihr envRegisters env dst base r hd hdb he hk hv hs C hfits hw
-      have hleft : base < k + 1 := by change base + (2 + _) ≤ k + 1 at hk; omega
-      have hright : base + 1 < k + 1 := by change base + (2 + _) ≤ k + 1 at hk; omega
-      have hld : register k base ≠ dst := register_ne_fin hleft (by omega)
-      have hrd : register k (base + 1) ≠ dst := register_ne_fin hright (by omega)
-      have hls : register k base ≠ register k 3 := register_ne hleft (by omega) (by omega)
-      have hrs : register k (base + 1) ≠ register k 3 := register_ne hright (by omega) (by omega)
-      have hds : dst ≠ register k 3 := Ne.symm (register_ne_fin (by omega) (by omega))
-      have hcd : register k 4 ≠ dst := register_ne_fin (by omega) (by omega)
-      have hcs : register k 4 ≠ register k 3 := register_ne (by omega) (by omega) (by omega)
-      have hrc : register k (base + 1) ≠ register k 4 := register_ne hright (by omega) (by omega)
-      let copied := StackMachine.set middle dst (middle (register k base))
-      have hcopy : Exec (.copy (register k base) dst (register k 3)) middle _ (true, copied) :=
-        Exec.copy hld hls hds hscratch
-      have hsc : copied (register k 3) = [] := by simp [copied, Ne.symm hds, hscratch]
-      let counted := StackMachine.set copied (register k 4) (copied (register k (base + 1)))
-      have hcounter : Exec (.copy (register k (base + 1)) (register k 4) (register k 3))
-          copied _ (true, counted) := Exec.copy hrc hrs hcs hsc
-      have hcval : counted (register k 4) = List.replicate (right.eval env) true := by
-        simp [counted, copied, hrd, hr]
-      have hsub := exec_subtractCounter (register k 4) dst hcd (right.eval env) counted hcval
-      refine ⟨_, _, exec_seq_assoc hex (Exec.seq hcopy (Exec.seq hcounter hsub)), ?_, ?_, ?_, ?_⟩
-      · simp [counted, copied, Ne.symm hcd, hl, NumExpr.eval]
-      · exact hf.trans ((Frame.set middle _ (Or.inl rfl)).trans
-          ((Frame.set copied _ (Or.inr (Or.inl rfl))).trans
-            ((Frame.set counted _ (Or.inr (Or.inl rfl))).trans
-              (Frame.set _ _ (Or.inl rfl)))))
-
-      · have hdlen := hwk dst (by omega) (by omega)
-        have hclen := hwk.register (index := 4) (by omega) (by omega) (by omega)
-        have hlfit := hfits.1.value
-        have hrfit := hfits.2.value
-        have hu := numUnit_linear C
-        simp only [numCost, numNodes, Nat.add_mul, Nat.one_mul] at ht ⊢
-        simp only [copied, StackMachine.set_other _ hcd, StackMachine.set_other _ hrd,
-          hl, hr, List.length_replicate]
-        omega
-      · have hcopied : WorkBound copied C := hwk.set _ _ (by
-          rw [hl]; simpa using hfits.1.value)
-        have hcounted : WorkBound counted C := hcopied.set _ _ (by
-          simp only [copied, StackMachine.set_other _ hrd, hr, List.length_replicate]
-          exact hfits.2.value)
-        apply (hcounted.set (register k 4) [] (by simp)).set
-        simp only [List.length_drop]
-        exact Nat.le_trans (Nat.sub_le _ _) (hcounted dst (by omega) (by omega))
-
-end Complexity.StackTableauEmitterCompile
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/StackTableauLiteralBounds.lean` (module `CobhamLean.Vendor.Complexity.StackTableauLiteralBounds`). Core-only source: compatibility preamble. 13 proof-step rewrite(s). -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/StackTableauLiteralBounds.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-@[expose] public section
-
-namespace Complexity.StackTableauEmitterCompile
-
-open StackTableauEmitter
-open StackTableauProgram (Command Exec)
-open StackMachine (Registers)
-
-def literalCost {n : Nat} : List (LiteralExpr n) → Nat → Nat
-  | [], _ => 1
-  | literal :: rest, capacity =>
-      literalCost rest capacity + numCost literal.index capacity + 5 * capacity + 8
-
-def LiteralFits {n : Nat} (literals : List (LiteralExpr n)) (env : Env n)
-    (capacity : Nat) : Prop := ∀ literal ∈ literals, NumFits literal.index env capacity
-
-theorem polynomialBound_literalCost {n : Nat} (literals : List (LiteralExpr n))
-    {capacity : Nat → Nat} (h : PolynomialBound capacity) :
-    PolynomialBound (fun N => literalCost literals (capacity N)) := by
-  induction literals with
-  | nil => exact PolynomialBound.constant 1
-  | cons literal rest ih =>
-    exact ((ih.add (polynomialBound_numCost literal.index h)).add
-      ((PolynomialBound.constant 5).mul h)).add (PolynomialBound.constant 8)
-
-theorem compileLiterals_bounded {n : Nat} (literals : List (LiteralExpr n))
-    {k : Nat} (envRegisters : Fin n → Fin (k + 1)) (env : Env n)
-    (base : Nat) (r : Registers k) (hb : 5 ≤ base)
-    (he : ∀ i, 5 ≤ (envRegisters i).val ∧ (envRegisters i).val < base)
-    (hk : base + literalSpace literals ≤ k + 1)
-    (hv : ∀ i, r (envRegisters i) = List.replicate (env i) true)
-    (hs : r (register k 3) = []) (capacity : Nat)
-    (hfits : LiteralFits literals env capacity) (hwork : WorkBound r capacity) :
-    ∃ time out, Exec (compileLiterals envRegisters base literals) r time (true, out) ∧
-      out (register k 0) =
-        SAT.writeValues SAT.encodeLiteral (literals.map (fun literal => literal.eval env)) ++
-          r (register k 0) ∧
-      Frame base (register k 0) r out ∧ time ≤ literalCost literals capacity ∧
-      WorkBound out capacity := by
-  induction literals generalizing r with
-  | nil => exact ⟨1, r, Exec.stop true r, rfl, Frame.refl _ _ _, Nat.le_refl _, hwork⟩
-  | cons literal rest ih =>
-    have hbase : base < k + 1 := by have := literalSpace_pos (literal :: rest); omega
-    have hrest : base + literalSpace rest ≤ k + 1 := by
-      have := Nat.le_max_right (1 + numSpace literal.index) (literalSpace rest)
-      change base + max _ _ ≤ _ at hk
-      omega
-    obtain ⟨tt, middle, ht, ho, hf, htt, hmw⟩ := ih r hrest hv hs
-      (fun l hl => hfits l (List.mem_cons_of_mem literal hl)) hwork
-    have hmEnv : ∀ i, middle (envRegisters i) = List.replicate (env i) true := by
-      intro i
-      rw [hf _ (he i).2
-        (Ne.symm (register_ne_fin (by omega) (by have := (he i).1; omega)))
-        (Ne.symm (register_ne_fin (by omega) (by have := (he i).1; omega)))]
-      exact hv i
-    have hmScratch : middle (register k 3) = [] := by
-      rw [hf _ (by rw [register_val (by omega)] <;> omega)
-        (register_ne (by omega) (by omega) (by omega))
-        (register_ne (by omega) (by omega) (by omega))]
-      exact hs
-    have hnEnv : ∀ i, 5 ≤ (envRegisters i).val ∧
-        (envRegisters i).val < base + 1 ∧ envRegisters i ≠ register k base := by
-      intro i
-      refine ⟨(he i).1, by have := (he i).2; omega, ?_⟩
-      exact Ne.symm (register_ne_fin hbase (by have := (he i).2; omega))
-    obtain ⟨nt, numeric, hn, hnval, hnframe, hnt, hnw⟩ := compileNum_bounded literal.index
-      envRegisters env (register k base) (base + 1) middle
-        (by rw [register_val hbase] <;> omega) (by rw [register_val hbase] <;> omega)
-        hnEnv (by
-          have := Nat.le_max_left (1 + numSpace literal.index) (literalSpace rest)
-          change base + max _ _ ≤ _ at hk
-          omega) hmEnv hmScratch capacity
-          (hfits literal (List.mem_cons_self)) hmw
-    have hnScratch : numeric (register k 3) = [] :=
-      (frame_scratch hnframe (by omega) (by rw [register_val hbase] <;> omega)
-        (by omega)).trans hmScratch
-    have hnOutput : numeric (register k 0) = middle (register k 0) :=
-      hnframe _ (by rw [register_val (by omega)] <;> omega)
-        (register_ne (by omega) hbase (by omega))
-        (register_ne (by omega) (by omega) (by omega))
-    have hp := Exec.prependLiteral (number := register k base) (output := register k 0)
-      (scratch := register k 3) (sign := literal.positive)
-      (register_ne hbase (by omega) (by omega))
-      (register_ne hbase (by omega) (by omega))
-      (register_ne (by omega) (by omega) (by omega)) hnScratch
-    refine ⟨_, _, Exec.seq ht (Exec.seq hn hp), ?_, ?_, ?_, ?_⟩
-    · simp [hnval, hnOutput, ho, LiteralExpr.eval, SAT.writeValues, List.append_assoc]
-    · exact hf.trans ((hnframe.weaken (by omega)
-        (Or.inr (by rw [register_val hbase] <;> exact Nat.le_refl _))).trans
-          (Frame.set numeric _ (Or.inl rfl)))
-    · have hlen : (numeric (register k base)).length ≤ capacity :=
-        hnw _ (by rw [register_val hbase] <;> omega) (by rw [register_val hbase] <;> omega)
-      change tt + (nt + (5 * (numeric (register k base)).length + 8)) ≤ _
-      simp only [literalCost]
-      omega
-    · intro j hj0 hj2
-      rw [StackMachine.set_other numeric (by
-        intro heq
-        exact hj0 ((congrArg Fin.val heq).trans (register_val (by omega)))) _]
-      exact hnw j hj0 hj2
-
-
-def clauseCost {n : Nat} (literals : List (LiteralExpr n)) (capacity : Nat) : Nat :=
-  literalCost literals capacity + capacity + 7 * literals.length + 11
-
-theorem polynomialBound_clauseCost {n : Nat} (literals : List (LiteralExpr n))
-    {capacity : Nat → Nat} (h : PolynomialBound capacity) :
-    PolynomialBound (fun N => clauseCost literals (capacity N)) :=
-  (((polynomialBound_literalCost literals h).add h).add
-    (PolynomialBound.constant (7 * literals.length))).add (PolynomialBound.constant 11)
-
-theorem compile_clause_bounded {n : Nat} (literals : List (LiteralExpr n))
-    {k : Nat} (envRegisters : Fin n → Fin (k + 1)) (env : Env n)
-    (base : Nat) (input : SAT.Word) (r : Registers k) (hb : 5 ≤ base)
-    (he : ∀ i, 5 ≤ (envRegisters i).val ∧ (envRegisters i).val < base)
-    (hk : base + programSpace (.clause literals) ≤ k + 1)
-    (hv : ∀ i, r (envRegisters i) = List.replicate (env i) true)
-    (_hinput : r (register k 1) = input) (hs : r (register k 3) = [])
-    (capacity : Nat) (hfits : LiteralFits literals env capacity)
-    (hlength : literals.length ≤ capacity) (hwork : WorkBound r capacity) :
-    ∃ time out, Exec (compileBody envRegisters base (.clause literals)) r time (true, out) ∧
-      out (register k 0) =
-        SAT.writeValues SAT.encodeClause ((ClauseProgram.clause literals).emit input env) ++
-          r (register k 0) ∧
-      out (register k 2) =
-        List.replicate ((ClauseProgram.clause literals).emit input env).length true ++
-          r (register k 2) ∧
-      BodyFrame base r out ∧ time ≤ clauseCost literals capacity ∧ WorkBound out capacity := by
-  have hbase : base < k + 1 := by
-    have := literalSpace_pos literals
-    change base + literalSpace literals ≤ k + 1 at hk
-    omega
-  obtain ⟨lt, middle, hl, hlval, hlframe, hlt, hlwork⟩ :=
-    compileLiterals_bounded literals envRegisters env base r hb he hk hv hs capacity hfits hwork
-  have hmScratch : middle (register k 3) = [] := by
-    rw [hlframe _ (by rw [register_val (by omega)] <;> omega)
-      (register_ne (by omega) (by omega) (by omega))
-      (register_ne (by omega) (by omega) (by omega))]
-    exact hs
-  have hmCount : middle (register k 2) = r (register k 2) :=
-    hlframe _ (by rw [register_val (by omega)] <;> omega)
-      (register_ne (by omega) (by omega) (by omega))
-      (register_ne (by omega) (by omega) (by omega))
-  let counted := StackMachine.set middle (register k base) (List.replicate literals.length true)
-  have hc : Exec (constant (register k base) literals.length) middle _ (true, counted) :=
-    exec_constant _ _ _
-  have hcScratch : counted (register k 3) = [] := by
-    simp [counted, register_ne (by omega : 3 < k + 1) hbase (by omega), hmScratch]
-  have hp := Exec.prependNat (number := register k base) (output := register k 0)
-    (scratch := register k 3)
-    (register_ne hbase (by omega) (by omega))
-    (register_ne hbase (by omega) (by omega))
-    (register_ne (by omega) (by omega) (by omega)) hcScratch
-  refine ⟨_, _, Exec.seq hl (Exec.seq hc (Exec.seq hp (Exec.push (register k 2) true _))),
-    ?_, ?_, ?_, ?_, ?_⟩
-  · simp [counted, register_ne (by omega : 0 < k + 1) hbase (by omega),
-      register_ne (by omega : 0 < k + 1) (by omega : 2 < k + 1) (by omega),
-      hlval, SAT.writeValues, SAT.encodeClause, SAT.writeList, List.append_assoc]
-  · simp [counted, register_ne (by omega : 2 < k + 1) hbase (by omega),
-      register_ne (by omega : 2 < k + 1) (by omega : 0 < k + 1) (by omega), hmCount]
-  · exact (hlframe.toBody (Nat.le_refl _) (Or.inl rfl)).trans
-      ((BodyFrame.set middle _ (Or.inr (Or.inr (Or.inr (by rw [register_val hbase] <;> exact Nat.le_refl _))))).trans
-        ((BodyFrame.set counted _ (Or.inl rfl)).trans
-          (BodyFrame.set _ _ (Or.inr (Or.inl rfl)))))
-
-  · have hm : (middle (register k base)).length ≤ capacity :=
-      hlwork _ (by rw [register_val hbase] <;> omega) (by rw [register_val hbase] <;> omega)
-    change lt + ((middle (register k base)).length + 2 * literals.length + 3 +
-      (5 * (counted (register k base)).length + 6 + 2)) ≤ _
-    simp only [counted, StackMachine.set_same, List.length_replicate, clauseCost]
-    omega
-  · intro j hj0 hj2
-    have hjcount : j ≠ register k 2 := by
-      intro heq
-      exact hj2 ((congrArg Fin.val heq).trans (register_val (by omega)))
-    have hjoutput : j ≠ register k 0 := by
-      intro heq
-      exact hj0 ((congrArg Fin.val heq).trans (register_val (by omega)))
-    simp only [StackMachine.set_other _ hjcount _, StackMachine.set_other _ hjoutput _]
-    by_cases hjbase : j = register k base
-    · subst j
-      simpa [counted] using hlength
-    · simpa only [counted, StackMachine.set_other _ hjbase _] using hlwork j hj0 hj2
-
-end Complexity.StackTableauEmitterCompile
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/StackTableauFits.lean` (module `CobhamLean.Vendor.Complexity.StackTableauFits`). Core-only source: compatibility preamble. -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/StackTableauFits.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-/-!
-One polynomial capacity bounds all lexical environments and all intermediate
-arithmetic values throughout a fixed first-order clause program. Loop bodies
-have the same capacity at every iteration; no iterated polynomial composition
-is hidden in the runtime argument.
--/
-
-@[expose] public section
-
-namespace Complexity.StackTableauEmitter
-
-open StackTableauEmitterCompile
-
-def ClauseProgram.Fits {n : Nat} : ClauseProgram n → SAT.Word → Env n → Nat → Prop
-  | .clause literals, _, env, C =>
-      literals.length ≤ C ∧ ∀ l ∈ literals, NumFits l.index env C
-  | .seq first second, input, env, C => first.Fits input env C ∧ second.Fits input env C
-  | .forDown expr body, input, env, C =>
-      NumFits expr env C ∧ ∀ i, i < expr.eval env → body.Fits input (extend i env) C
-  | .ifLe left right yes no, input, env, C =>
-      NumFits left env C ∧ NumFits right env C ∧ yes.Fits input env C ∧ no.Fits input env C
-  | .ifInput index empty zero one, input, env, C =>
-      NumFits index env C ∧ empty.Fits input env C ∧ zero.Fits input env C ∧ one.Fits input env C
-
-def literalsMagnitude {n : Nat} : List (LiteralExpr n) → Nat → Nat
-  | [], _ => 0
-  | literal :: rest, V => numBound literal.index V + literalsMagnitude rest V
-
-theorem literalsMagnitude_polynomial {n : Nat} (ls : List (LiteralExpr n)) :
-    PolynomialBound (literalsMagnitude ls) := by
-  induction ls with
-  | nil => exact PolynomialBound.constant 0
-  | cons literal rest ih => exact (polynomialBound_numBound literal.index).add ih
-
-theorem literal_numBound_le {n : Nat} (ls : List (LiteralExpr n)) (V : Nat)
-    (l : LiteralExpr n) (hl : l ∈ ls) : numBound l.index V ≤ literalsMagnitude ls V := by
-  induction ls with
-  | nil => simp at hl
-  | cons literal rest ih =>
-    rcases List.mem_cons.mp hl with rfl | ht
-    · exact Nat.le_add_right _ _
-    · exact Nat.le_trans (ih ht) (Nat.le_add_left _ _)
-
-def ClauseProgram.envelope {n : Nat} : ClauseProgram n → Nat → Nat
-  | .clause literals, V => V + literals.length + literalsMagnitude literals V + 1
-  | .seq first second, V => V + first.envelope V + second.envelope V + 1
-  | .forDown expr body, V =>
-      V + numBound expr V + body.envelope (numBound expr V + V) + 1
-  | .ifLe left right yes no, V =>
-      V + numBound left V + numBound right V + yes.envelope V + no.envelope V + 1
-  | .ifInput index empty zero one, V =>
-      V + numBound index V + empty.envelope V + zero.envelope V + one.envelope V + 1
-
-theorem ClauseProgram.envelope_ge {n : Nat} (program : ClauseProgram n) (V : Nat) :
-    V ≤ program.envelope V := by cases program <;> simp only [envelope] <;> omega
-
-theorem ClauseProgram.envelope_pos {n : Nat} (program : ClauseProgram n) (V : Nat) :
-    1 ≤ program.envelope V := by cases program <;> simp only [envelope] <;> omega
-
-theorem ClauseProgram.envelope_polynomial {n : Nat} (program : ClauseProgram n) :
-    PolynomialBound program.envelope := by
-  induction program with
-  | clause literals =>
-    exact ((PolynomialBound.identity.add (PolynomialBound.constant literals.length)).add
-      (literalsMagnitude_polynomial literals)).add (PolynomialBound.constant 1)
-  | seq first second ihfirst ihsecond =>
-    exact ((PolynomialBound.identity.add ihfirst).add ihsecond).add (PolynomialBound.constant 1)
-  | forDown expr body ih =>
-    exact ((PolynomialBound.identity.add (polynomialBound_numBound expr)).add
-      (ih.comp ((polynomialBound_numBound expr).add PolynomialBound.identity))).add
-        (PolynomialBound.constant 1)
-  | ifLe left right yes no ihyes ihno =>
-    exact ((((PolynomialBound.identity.add (polynomialBound_numBound left)).add
-      (polynomialBound_numBound right)).add ihyes).add ihno).add (PolynomialBound.constant 1)
-  | ifInput index empty zero one ihempty ihzero ihone =>
-    exact ((((PolynomialBound.identity.add (polynomialBound_numBound index)).add
-      ihempty).add ihzero).add ihone).add (PolynomialBound.constant 1)
-
-theorem ClauseProgram.fits_of_envelope {n : Nat} (program : ClauseProgram n)
-    (input : SAT.Word) (env : Env n) (V C : Nat) (henv : ∀ i, env i ≤ V)
-    (hC : program.envelope V ≤ C) : program.Fits input env C := by
-  induction program generalizing V C with
-  | clause literals =>
-    have hlen : literals.length ≤ C := by simp only [envelope] at hC; omega
-    refine ⟨hlen, ?_⟩
-    intro l hl
-    apply numFits_of_bound l.index env V C henv
-    have hb := literal_numBound_le literals V l hl
-    simp only [envelope] at hC
-    omega
-  | seq first second ihfirst ihsecond =>
-    simp only [envelope] at hC
-    exact ⟨ihfirst env V C henv (by omega), ihsecond env V C henv (by omega)⟩
-  | forDown expr body ih =>
-    simp only [envelope] at hC
-    have hnum : NumFits expr env (numBound expr V) := numFits_of_bound expr env V _ henv (Nat.le_refl _)
-    refine ⟨numFits_of_bound expr env V C henv (by omega), ?_⟩
-    intro i hi
-    apply ih (extend i env) (numBound expr V + V) C _ (by omega)
-    intro j
-    induction j using Fin.cases with
-    | zero => have h := hnum.value; change i ≤ _; omega
-    | succ j => exact Nat.le_trans (henv j) (Nat.le_add_left _ _)
-  | ifLe left right yes no ihyes ihno =>
-    simp only [envelope] at hC
-    exact ⟨numFits_of_bound left env V C henv (by omega),
-      numFits_of_bound right env V C henv (by omega),
-      ihyes env V C henv (by omega), ihno env V C henv (by omega)⟩
-  | ifInput index empty zero one ihempty ihzero ihone =>
-    simp only [envelope] at hC
-    exact ⟨numFits_of_bound index env V C henv (by omega),
-      ihempty env V C henv (by omega), ihzero env V C henv (by omega),
-      ihone env V C henv (by omega)⟩
-
-theorem ClauseProgram.fits_envelope {n : Nat} (program : ClauseProgram n)
-    (input : SAT.Word) (env : Env n) (V : Nat) (henv : ∀ i, env i ≤ V) :
-    program.Fits input env (program.envelope V) :=
-  program.fits_of_envelope input env V _ henv (Nat.le_refl _)
-
-end Complexity.StackTableauEmitter
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/StackTableauBodyBoundedSpec.lean` (module `CobhamLean.Vendor.Complexity.StackTableauBodyBoundedSpec`). Core-only source: compatibility preamble. -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/StackTableauBodyBoundedSpec.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-@[expose] public section
-
-namespace Complexity.StackTableauEmitterCompile
-
-open StackTableauEmitter
-open StackTableauProgram (Exec)
-open StackMachine (Registers)
-
-/-- A syntax-directed upper bound on actual elementary-stack steps. The same
-capacity is used at every loop iteration; output and clause count are streamed. -/
-def bodyCost {n : Nat} : ClauseProgram n → Nat → Nat
-  | .clause literals, C => clauseCost literals C
-  | .seq first second, C => bodyCost first C + bodyCost second C
-  | .forDown bound body, C => numCost bound C + (C + 3) + C * (bodyCost body C + 3) + 2
-  | .ifLe left right yes no, C =>
-      numCost left C + numCost right C + (3 * C + 2) +
-        (bodyCost yes C + bodyCost no C) + 1
-  | .ifInput index empty zero one, C =>
-      numCost index C + (6 * C + 6) + (3 * C + 2) +
-        (bodyCost empty C + bodyCost zero C + bodyCost one C) + 1
-
-/-- Quantitative execution with one immutable global workspace capacity.
-Exact serialized output follows independently from `compileBody_correct`
-and deterministic actual machine execution. -/
-def BodyBounded {n : Nat} (program : ClauseProgram n) : Prop :=
-  ∀ {k : Nat} (envRegisters : Fin n → Fin (k + 1)) (env : Env n)
-    (base : Nat) (input : SAT.Word) (r : Registers k),
-    5 ≤ base →
-    (∀ i, 5 ≤ (envRegisters i).val ∧ (envRegisters i).val < base) →
-    base + programSpace program ≤ k + 1 →
-    (∀ i, r (envRegisters i) = List.replicate (env i) true) →
-    r (register k 1) = input → r (register k 3) = [] →
-    ∀ C, program.Fits input env C → WorkBound r C →
-    ∃ time out, Exec (compileBody envRegisters base program) r time (true, out) ∧
-      BodyFrame base r out ∧ time ≤ bodyCost program C ∧ WorkBound out C
-
-theorem polynomialBound_bodyCost {n : Nat} (program : ClauseProgram n) : PolynomialBound (bodyCost program) := by
-  induction program with
-  | clause literals => exact polynomialBound_clauseCost literals PolynomialBound.identity
-  | seq first second ihf ihs => exact ihf.add ihs
-  | forDown bound body ih =>
-      exact (((polynomialBound_numCost bound PolynomialBound.identity).add
-        (PolynomialBound.identity.add (PolynomialBound.constant 3))).add
-        (PolynomialBound.identity.mul (ih.add (PolynomialBound.constant 3)))).add
-        (PolynomialBound.constant 2)
-  | ifLe left right yes no ihy ihn =>
-      exact (((((polynomialBound_numCost left PolynomialBound.identity).add (polynomialBound_numCost right PolynomialBound.identity)).add
-        (((PolynomialBound.constant 3).mul PolynomialBound.identity).add (PolynomialBound.constant 2))).add
-        (ihy.add ihn))).add (PolynomialBound.constant 1)
-  | ifInput index empty zero one ihe ihz iho =>
-      exact (((((polynomialBound_numCost index PolynomialBound.identity).add
-        (((PolynomialBound.constant 6).mul PolynomialBound.identity).add (PolynomialBound.constant 6))).add
-        (((PolynomialBound.constant 3).mul PolynomialBound.identity).add (PolynomialBound.constant 2))).add
-        ((ihe.add ihz).add iho))).add (PolynomialBound.constant 1)
-
-end Complexity.StackTableauEmitterCompile
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/StackTableauLoopBounds.lean` (module `CobhamLean.Vendor.Complexity.StackTableauLoopBounds`). Core-only source: compatibility preamble. 10 proof-step rewrite(s). -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/StackTableauLoopBounds.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-@[expose] public section
-
-namespace Complexity.StackTableauEmitterCompile
-
-open StackTableauEmitter
-open StackTableauProgram (Command Exec)
-open StackMachine (Registers)
-
-/-- A bounded loop uses one counter-pop and one two-step index increment per
-iteration in addition to the actual execution time of its compiled body. -/
-theorem compile_loop_bounded {n : Nat} (body : ClauseProgram (n + 1))
-    {k : Nat} (envRegisters : Fin n → Fin (k + 1)) (env : Env n) (base : Nat)
-    (input : SAT.Word) (capacity budget limit : Nat)
-    (hbody : ∀ index, index < limit → ∀ state : Registers k,
-      (∀ j, state (Fin.cases (register k (base + 1)) envRegisters j) =
-        List.replicate (extend index env j) true) →
-      state (register k 1) = input → state (register k 3) = [] →
-      WorkBound state capacity →
-      ∃ time out,
-        Exec (compileBody (Fin.cases (register k (base + 1)) envRegisters) (base + 2) body)
-          state time (true, out) ∧
-        BodyFrame (base + 2) state out ∧ time ≤ budget ∧ WorkBound out capacity)
-    (first count : Nat) (r : Registers k)
-    (hb : 5 ≤ base)
-    (he : ∀ i, 5 ≤ (envRegisters i).val ∧ (envRegisters i).val < base)
-    (hk : base + 2 + programSpace body ≤ k + 1)
-    (hv : ∀ i, r (envRegisters i) = List.replicate (env i) true)
-    (hin : r (register k 1) = input) (hs : r (register k 3) = [])
-    (hc : r (register k base) = List.replicate count true)
-    (hi : r (register k (base + 1)) = List.replicate first true)
-    (hrange : first + count ≤ limit) (hcapacity : first + count ≤ capacity)
-    (hwork : WorkBound r capacity) :
-    ∃ time out,
-      Exec (.repeat (register k base)
-        (.seq (compileBody (Fin.cases (register k (base + 1)) envRegisters) (base + 2) body)
-          (.push (register k (base + 1)) true))) r time (true, out) ∧
-      BodyFrame base r out ∧ time ≤ count * (budget + 3) + 2 ∧ WorkBound out capacity := by
-  have hbase : base < k + 1 := by omega
-  have hnext : base + 1 < k + 1 := by omega
-  have hsmall : 5 ≤ k + 1 := by omega
-  have hbn : register k base ≠ register k (base + 1) := register_ne hbase hnext (by omega)
-  have hb0 : register k base ≠ register k 0 := register_ne hbase (by omega) (by omega)
-  have hb1 : register k base ≠ register k 1 := register_ne hbase (by omega) (by omega)
-  have hb2 : register k base ≠ register k 2 := register_ne hbase (by omega) (by omega)
-  have hb3 : register k base ≠ register k 3 := register_ne hbase (by omega) (by omega)
-  have hn0 : register k (base + 1) ≠ register k 0 := register_ne hnext (by omega) (by omega)
-  have hn1 : register k (base + 1) ≠ register k 1 := register_ne hnext (by omega) (by omega)
-  have hn2 : register k (base + 1) ≠ register k 2 := register_ne hnext (by omega) (by omega)
-  have hn3 : register k (base + 1) ≠ register k 3 := register_ne hnext (by omega) (by omega)
-  induction count generalizing first r with
-  | zero =>
-      exact ⟨2, r, Exec.repeatDone hc, BodyFrame.refl base r, by simp, hwork⟩
-  | succ count ih =>
-      let popped := StackMachine.set r (register k base) (List.replicate count true)
-      have popped_frame : BodyFrame base r popped :=
-        BodyFrame.set r _ (Or.inr (Or.inr (Or.inr (by rw [register_val hbase] <;> omega))))
-      have hvalue : ∀ i : Fin (n + 1), popped (Fin.cases (register k (base + 1)) envRegisters i) =
-          List.replicate (extend first env i) true := by
-        intro i
-        refine Fin.cases ?_ (fun j => ?_) i
-        · simpa [extend, popped, Ne.symm hbn] using hi
-        · simpa only [Fin.cases_succ, extend] using
-            ((popped_frame.env envRegisters he hsmall j).trans (hv j))
-      have popped_work : WorkBound popped capacity :=
-        hwork.set _ _ (by simp only [List.length_replicate]; omega)
-      obtain ⟨t, middle, hex, hframe, ht, middle_work⟩ :=
-        hbody first (by omega) popped hvalue
-          ((popped_frame.input hb hsmall).trans hin)
-          ((popped_frame.scratch hb hsmall).trans hs) popped_work
-      let advanced := StackMachine.set middle (register k (base + 1))
-        (true :: middle (register k (base + 1)))
-      have advanced_frame : BodyFrame base middle advanced :=
-        BodyFrame.set middle _ (Or.inr (Or.inr (Or.inr (by rw [register_val hnext] <;> omega))))
-      have combined : BodyFrame base r advanced :=
-        popped_frame.trans ((hframe.weaken (by omega)).trans advanced_frame)
-      have hcounter : advanced (register k base) = List.replicate count true := by
-        rw [show advanced (register k base) = middle (register k base) by simp [advanced, hbn]]
-        rw [hframe.local (register k base) (by rw [register_val hbase] <;> omega)
-          (by rw [register_val hbase] <;> omega)]
-        simp [popped]
-      have hindex : advanced (register k (base + 1)) = List.replicate (first + 1) true := by
-        have hmid := hframe.local (register k (base + 1))
-          (by rw [register_val hnext] <;> omega) (by rw [register_val hnext] <;> omega)
-        simp [advanced, hmid, popped, Ne.symm hbn, hi, List.replicate_succ]
-      have advanced_work : WorkBound advanced capacity :=
-        middle_work.set _ _ (by
-          have hh : (advanced (register k (base + 1))).length ≤ capacity := by
-            rw [hindex, List.length_replicate]
-            omega
-          simpa [advanced] using hh)
-      obtain ⟨s, out, hrest, restframe, htime, out_work⟩ :=
-        ih (first + 1) advanced
-          (fun i => (combined.env envRegisters he hsmall i).trans (hv i))
-          ((combined.input hb hsmall).trans hin)
-          ((combined.scratch hb hsmall).trans hs) hcounter hindex
-          (by omega) (by omega) advanced_work
-      refine ⟨t + 2 + s + 1, out,
-        Exec.repeatNext (by simpa [List.replicate_succ] using hc)
-          (Exec.seq hex (Exec.push (register k (base + 1)) true middle)) hrest,
-        combined.trans restframe, ?_, out_work⟩
-      rw [Nat.add_mul]
-      omega
-
-/-- Initialize the unary counter and binder, then execute the bounded loop.
-The budget measures elementary stack instructions, including initialization. -/
-theorem compile_forDown_bounded_core {n : Nat} (bound : NumExpr n)
-    (body : ClauseProgram (n + 1)) {k : Nat}
-    (envRegisters : Fin n → Fin (k + 1)) (env : Env n) (base : Nat)
-    (input : SAT.Word) (r : Registers k) (capacity budget : Nat)
-    (hb : 5 ≤ base)
-    (he : ∀ i, 5 ≤ (envRegisters i).val ∧ (envRegisters i).val < base)
-    (hk : base + programSpace (.forDown bound body) ≤ k + 1)
-    (hv : ∀ i, r (envRegisters i) = List.replicate (env i) true)
-    (hin : r (register k 1) = input) (hs : r (register k 3) = [])
-    (hfit : NumFits bound env capacity) (hwork : WorkBound r capacity)
-    (hbody : ∀ index, index < bound.eval env → ∀ state : Registers k,
-      (∀ j, state (Fin.cases (register k (base + 1)) envRegisters j) =
-        List.replicate (extend index env j) true) →
-      state (register k 1) = input → state (register k 3) = [] →
-      WorkBound state capacity →
-      ∃ time out,
-        Exec (compileBody (Fin.cases (register k (base + 1)) envRegisters) (base + 2) body)
-          state time (true, out) ∧
-        BodyFrame (base + 2) state out ∧ time ≤ budget ∧ WorkBound out capacity) :
-    ∃ time out, Exec (compileBody envRegisters base (.forDown bound body)) r time (true, out) ∧
-      BodyFrame base r out ∧
-      time ≤ numCost bound capacity + (capacity + 3) + capacity * (budget + 3) + 2 ∧
-      WorkBound out capacity := by
-  have hspace : base + (2 + max (numSpace bound) (programSpace body)) ≤ k + 1 := hk
-  have hbase : base < k + 1 := by omega
-  have hnext : base + 1 < k + 1 := by omega
-  have hsmall : 5 ≤ k + 1 := by omega
-  obtain ⟨t, middle, hnum, hval, hframe, htime, middle_work⟩ :=
-    compileNum_bounded bound envRegisters env (register k base) (base + 2) r
-      (by rw [register_val hbase] <;> omega) (by rw [register_val hbase] <;> omega)
-      (by intro i; refine ⟨(he i).1, by have := (he i).2; omega, ?_⟩
-          exact Ne.symm (register_ne_fin hbase (by have := (he i).2; omega)))
-      (by have := Nat.le_max_left (numSpace bound) (programSpace body); omega)
-      hv hs capacity hfit hwork
-  have hworkframe : WorkFrame base r middle :=
-    hframe.weaken (by omega) (Or.inr (by rw [register_val hbase] <;> omega))
-  let ready := StackMachine.set middle (register k (base + 1)) []
-  have hready : WorkFrame base middle ready :=
-    Frame.set middle [] (Or.inr (Or.inr (by rw [register_val hnext] <;> omega)))
-  have hpre : WorkFrame base r ready := hworkframe.trans hready
-  have ready_work : WorkBound ready capacity := middle_work.set _ _ (by simp)
-  obtain ⟨s, out, hloop, out_frame, loop_time, out_work⟩ :=
-    compile_loop_bounded body envRegisters env base input capacity budget (bound.eval env)
-      hbody 0 (bound.eval env) ready hb he
-      (by have := Nat.le_max_right (numSpace bound) (programSpace body); omega)
-      (fun i => ((work_toBody hpre).env envRegisters he hsmall i).trans (hv i))
-      (((work_toBody hpre).input hb hsmall).trans hin)
-      (((work_toBody hpre).scratch hb hsmall).trans hs)
-      (by simpa [ready, register_ne hbase hnext (by omega)] using hval)
-      (by simp [ready]) (by omega) (by simpa using hfit.value) ready_work
-  refine ⟨t + ((middle (register k (base + 1))).length + 3 + s), out,
-    Exec.seq hnum (Exec.seq (by
-      simpa [ready] using exec_constant (register k (base + 1)) 0 middle) hloop),
-    (work_toBody hpre).trans out_frame, ?_, out_work⟩
-  have hlen := middle_work.register hnext (show base + 1 ≠ 0 by omega)
-    (show base + 1 ≠ 2 by omega)
-  have hmul := Nat.mul_le_mul_right (budget + 3) hfit.value
-  omega
-
-theorem compile_forDown_bounded {n : Nat} (bound : NumExpr n)
-    (body : ClauseProgram (n + 1)) (hbody : BodyBounded body) :
-    BodyBounded (.forDown bound body) := by
-  intro k envRegisters env base input r hb he hk hv hin hs C hfits hwork
-  have hspace : base + (2 + max (numSpace bound) (programSpace body)) ≤ k + 1 := hk
-  have hnext : base + 1 < k + 1 := by omega
-  apply compile_forDown_bounded_core bound body envRegisters env base input r C
-    (bodyCost body C) hb he hk hv hin hs hfits.1 hwork
-  intro index hindex state hval hinput hscratch hbound
-  apply hbody (Fin.cases (register k (base + 1)) envRegisters) (extend index env)
-    (base + 2) input state (by omega) ?_ ?_ hval hinput hscratch C
-    (hfits.2 index hindex) hbound
-  · intro i
-    refine Fin.cases ?_ (fun j => ?_) i
-    · simp only [Fin.cases_zero, register_val hnext]
-      omega
-    · simpa only [Fin.cases_succ] using
-        And.intro (he j).1 (show (envRegisters j).val < base + 2 by have := (he j).2; omega)
-  · have := Nat.le_max_right (numSpace bound) (programSpace body)
-    omega
-
-end Complexity.StackTableauEmitterCompile
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/StackTableauBranchBounds.lean` (module `CobhamLean.Vendor.Complexity.StackTableauBranchBounds`). Core-only source: compatibility preamble. 9 proof-step rewrite(s). -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/StackTableauBranchBounds.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-@[expose] public section
-
-namespace Complexity.StackTableauEmitterCompile
-
-open StackTableauEmitter
-open StackTableauProgram (Command Exec)
-open StackMachine (Registers)
-
-theorem eval_work_num_bounded {n k : Nat} (expression : NumExpr n)
-    (envRegisters : Fin n → Fin (k + 1)) (env : Env n)
-    (base dest next : Nat) (r : Registers k)
-    (hb : 5 ≤ base) (hd : base ≤ dest) (hn : dest < next)
-    (he : ∀ i, 5 ≤ (envRegisters i).val ∧ (envRegisters i).val < base)
-    (hk : next + numSpace expression ≤ k + 1)
-    (hv : ∀ i, r (envRegisters i) = List.replicate (env i) true)
-    (hs : r (register k 3) = []) (capacity : Nat)
-    (hfits : NumFits expression env capacity) (hwork : WorkBound r capacity) :
-    ∃ time out, Exec (compileNum envRegisters (register k dest) next expression) r time (true, out) ∧
-      out (register k dest) = List.replicate (expression.eval env) true ∧
-      Frame next (register k dest) r out ∧ WorkFrame base r out ∧
-      time ≤ numCost expression capacity ∧ WorkBound out capacity := by
-  have hdest : dest < k + 1 := by omega
-  obtain ⟨time, out, hex, hval, hframe, htime, hout⟩ :=
-    compileNum_bounded expression envRegisters env (register k dest) next r
-      (by rw [register_val hdest] <;> omega) (by rw [register_val hdest] <;> omega)
-      (by intro i; refine ⟨(he i).1, by have := (he i).2; omega, ?_⟩
-          apply Ne.symm (register_ne_fin hdest _)
-          have := (he i).2
-          omega) hk hv hs capacity hfits hwork
-  exact ⟨time, out, hex, hval, hframe,
-    hframe.weaken (by omega) (Or.inr (by rw [register_val hdest] <;> omega)), htime, hout⟩
-
-theorem eval_work_pair_bounded {n k : Nat} (left right : NumExpr n)
-    (er : Fin n → Fin (k + 1)) (env : Env n) (base : Nat) (r : Registers k)
-    (hb : 5 ≤ base) (he : ∀ i, 5 ≤ (er i).val ∧ (er i).val < base)
-    (hk : base + 2 + max (numSpace left) (numSpace right) ≤ k + 1)
-    (hv : ∀ i, r (er i) = List.replicate (env i) true) (hs : r (register k 3) = [])
-    (capacity : Nat) (hfits : NumFits left env capacity ∧ NumFits right env capacity)
-    (hwork : WorkBound r capacity) :
-    ∃ time out,
-      Exec (.seq (compileNum er (register k base) (base + 2) left)
-        (compileNum er (register k (base + 1)) (base + 2) right)) r time (true, out) ∧
-      out (register k base) = List.replicate (left.eval env) true ∧
-      out (register k (base + 1)) = List.replicate (right.eval env) true ∧ WorkFrame base r out ∧
-      time ≤ numCost left capacity + numCost right capacity ∧ WorkBound out capacity := by
-  have hk5 : 5 ≤ k + 1 := by omega
-  have hbase : base < k + 1 := by omega
-  have hbase' : base + 1 < k + 1 := by omega
-  obtain ⟨lt, middle, lex, lval, _, lf, ltime, lwork⟩ := eval_work_num_bounded left er env base base (base + 2) r
-    hb (by omega) (by omega) he
-    (by have := Nat.le_max_left (numSpace left) (numSpace right); omega) hv hs capacity hfits.1 hwork
-  have lfb := work_toBody lf
-  obtain ⟨rt, out, rex, rval, rnum, rf, rtime, rwork⟩ := eval_work_num_bounded right er env base (base + 1) (base + 2) middle
-    hb (by omega) (by omega) he
-    (by have := Nat.le_max_right (numSpace left) (numSpace right); omega)
-    (by intro i; rw [lfb.env er he hk5 i]; exact hv i)
-    ((lfb.scratch hb hk5).trans hs) capacity hfits.2 lwork
-  refine ⟨lt + rt, out, Exec.seq lex rex, ?_, rval, lf.trans rf, Nat.add_le_add ltime rtime, rwork⟩
-  rw [rnum (register k base) (by rw [register_val hbase] <;> omega)
-    (register_ne hbase hbase' (by omega)) (register_ne hbase (by omega) (by omega))]
-  exact lval
-
-theorem body_after_work_bounded {n k : Nat} (program : ClauseProgram n) (hp : BodyBounded program)
-    (er : Fin n → Fin (k + 1)) (env : Env n) (base next : Nat) (input : SAT.Word)
-    (r middle : Registers k) (hb : 5 ≤ base) (hn : base ≤ next)
-    (he : ∀ i, 5 ≤ (er i).val ∧ (er i).val < base)
-    (hk : next + programSpace program ≤ k + 1)
-    (hv : ∀ i, r (er i) = List.replicate (env i) true)
-    (hin : r (register k 1) = input) (hs : r (register k 3) = [])
-    (hf : WorkFrame base r middle) (capacity : Nat)
-    (hfits : program.Fits input env capacity) (hwork : WorkBound middle capacity) :
-    ∃ time out, Exec (compileBody er next program) middle time (true, out) ∧
-      BodyFrame base r out ∧ time ≤ bodyCost program capacity ∧ WorkBound out capacity := by
-  have hk5 : 5 ≤ k + 1 := by omega
-  have hfb := work_toBody hf
-  obtain ⟨time, out, hex, hframe, htime, hout⟩ := hp er env next input middle (by omega)
-    (by intro i; exact ⟨(he i).1, by have := (he i).2; omega⟩) hk
-    (by intro i; rw [hfb.env er he hk5 i]; exact hv i)
-    ((hfb.input hb hk5).trans hin) ((hfb.scratch hb hk5).trans hs) capacity hfits hwork
-  exact ⟨time, out, hex, hfb.trans (hframe.weaken hn), htime, hout⟩
-
-theorem compile_ifLe_bounded {n : Nat} (left right : NumExpr n) (yes no : ClauseProgram n)
-    (hy : BodyBounded yes) (hn : BodyBounded no) : BodyBounded (.ifLe left right yes no) := by
-  intro k er env base input r hb he hk hv hin hs capacity hfits hwork
-  have hsize : base + (2 + max (max (numSpace left) (numSpace right))
-      (max (programSpace yes) (programSpace no))) ≤ k + 1 := hk
-  have hspaceNum := Nat.le_max_left (max (numSpace left) (numSpace right))
-    (max (programSpace yes) (programSpace no))
-  have hspaceBody := Nat.le_max_right (max (numSpace left) (numSpace right))
-    (max (programSpace yes) (programSpace no))
-  have hyes : base + 2 + programSpace yes ≤ k + 1 := by
-    have := Nat.le_max_left (programSpace yes) (programSpace no); omega
-  have hno : base + 2 + programSpace no ≤ k + 1 := by
-    have := Nat.le_max_right (programSpace yes) (programSpace no); omega
-  have hbase : base < k + 1 := by omega
-  have hbase' : base + 1 < k + 1 := by omega
-  have hrightleft : register k (base + 1) ≠ register k base := register_ne hbase' hbase (by omega)
-  obtain ⟨nt, nums, nex, lval, rval, nf, ntime, nwork⟩ := eval_work_pair_bounded left right er env base r hb he
-    (by omega) hv hs capacity ⟨hfits.1, hfits.2.1⟩ hwork
-  let compared := StackMachine.set (StackMachine.set nums (register k (base + 1)) [])
-    (register k base) ((nums (register k base)).drop (right.eval env))
-  have compareExec : Exec (subtractCounter (register k (base + 1)) (register k base)) nums
-      (3 * right.eval env + 2) (true, compared) :=
-    exec_subtractCounter _ _ hrightleft _ nums rval
-  have compareFrame : WorkFrame base nums compared :=
-    (Frame.set nums [] (Or.inr (Or.inr (by rw [register_val hbase'] <;> omega)))).trans
-      (Frame.set _ _ (Or.inr (Or.inr (by rw [register_val hbase] <;> omega))))
-  have comparedWork : WorkBound compared capacity :=
-    (nwork.set _ [] (by simp)).set _ _ (Nat.le_trans (by rw [List.length_drop]; exact Nat.sub_le _ _)
-      (nwork.register hbase (by omega) (by omega)))
-  have fullFrame := nf.trans compareFrame
-  have comparedValue : compared (register k base) =
-      List.replicate (left.eval env - right.eval env) true := by
-    simp [compared, lval]
-  by_cases hle : left.eval env ≤ right.eval env
-  · obtain ⟨bt, out, bex, bf, btime, bwork⟩ := body_after_work_bounded yes hy er env base (base + 2) input
-      r compared hb (by omega) he hyes hv hin hs fullFrame capacity hfits.2.2.1 comparedWork
-    have hnil : compared (register k base) = [] := by rw [comparedValue]; simp [Nat.sub_eq_zero_of_le hle]
-    have hbranch := Exec.branchEmpty (zero := compileBody er (base + 2) no)
-      (one := compileBody er (base + 2) no) hnil bex
-    refine ⟨_, out, exec_seq_assoc nex (Exec.seq compareExec hbranch), bf, ?_, bwork⟩
-    have hright := hfits.2.1.value
-    simp only [bodyCost]
-    omega
-  · obtain ⟨bt, out, bex, bf, btime, bwork⟩ := body_after_work_bounded no hn er env base (base + 2) input
-      r compared hb (by omega) he hno hv hin hs fullFrame capacity hfits.2.2.2 comparedWork
-    have hpos : 0 < left.eval env - right.eval env := by omega
-    have hcons : compared (register k base) = true ::
-        List.replicate (left.eval env - right.eval env - 1) true := by
-      rw [comparedValue]
-      have hsucc : left.eval env - right.eval env = (left.eval env - right.eval env - 1) + 1 := by omega
-      rw [hsucc, List.replicate_succ]
-      congr 1
-    have hbranch := Exec.branchOne (empty := compileBody er (base + 2) yes)
-      (zero := compileBody er (base + 2) no) hcons bex
-    refine ⟨_, out, exec_seq_assoc nex (Exec.seq compareExec hbranch), bf, ?_, bwork⟩
-    have hright := hfits.2.1.value
-    simp only [bodyCost]
-    omega
-
-theorem compile_ifInput_bounded {n : Nat} (index : NumExpr n)
-    (empty zero one : ClauseProgram n) (hemp : BodyBounded empty)
-    (hz : BodyBounded zero) (ho : BodyBounded one) : BodyBounded (.ifInput index empty zero one) := by
-  intro k er env base input r hb he hk hv hin hs capacity hfits hwork
-  have hsize : base + (2 + max (numSpace index)
-      (max (programSpace empty) (max (programSpace zero) (programSpace one)))) ≤ k + 1 := hk
-  have hspaceNum := Nat.le_max_left (numSpace index)
-    (max (programSpace empty) (max (programSpace zero) (programSpace one)))
-  have hspaceBody := Nat.le_max_right (numSpace index)
-    (max (programSpace empty) (max (programSpace zero) (programSpace one)))
-  have hempty : base + 2 + programSpace empty ≤ k + 1 := by
-    have := Nat.le_max_left (programSpace empty) (max (programSpace zero) (programSpace one)); omega
-  have hzero : base + 2 + programSpace zero ≤ k + 1 := by
-    have := Nat.le_max_right (programSpace empty) (max (programSpace zero) (programSpace one))
-    have := Nat.le_max_left (programSpace zero) (programSpace one); omega
-  have hone : base + 2 + programSpace one ≤ k + 1 := by
-    have := Nat.le_max_right (programSpace empty) (max (programSpace zero) (programSpace one))
-    have := Nat.le_max_right (programSpace zero) (programSpace one); omega
-  have hk5 : 5 ≤ k + 1 := by omega
-  have hbase : base < k + 1 := by omega
-  have hbase' : base + 1 < k + 1 := by omega
-  have hnextbase : register k (base + 1) ≠ register k base := register_ne hbase' hbase (by omega)
-  obtain ⟨nt, nums, nex, nval, _, nf, ntime, nwork⟩ := eval_work_num_bounded index er env base base (base + 2) r
-    hb (by omega) (by omega) he (by omega) hv hs capacity hfits.1 hwork
-  let copied := StackMachine.set nums (register k (base + 1)) (nums (register k 1))
-  have copyExec : Exec (.copy (register k 1) (register k (base + 1)) (register k 3)) nums
-      _ (true, copied) := Exec.copy
-    (register_ne (by omega) hbase' (by omega))
-    (register_ne (by omega) (by omega) (by omega))
-    (register_ne hbase' (by omega) (by omega))
-    (((work_toBody nf).scratch hb hk5).trans hs)
-  have copiedWork : WorkBound copied capacity :=
-    nwork.set _ _ (nwork.register (by omega : 1 < k + 1) (by decide) (by decide))
-  have copyTime : (nums (register k (base + 1))).length + 5 * (nums (register k 1)).length + 6 ≤
-      6 * capacity + 6 := by
-    have hdst := nwork.register hbase' (by omega) (by omega)
-    have hsrc := nwork.register (by omega : 1 < k + 1) (by decide) (by decide)
-    omega
-  have copyFrame : WorkFrame base nums copied :=
-    Frame.set nums _ (Or.inr (Or.inr (by rw [register_val hbase'] <;> omega)))
-  have copyCount : copied (register k base) = List.replicate (index.eval env) true := by
-    simp [copied, Ne.symm hnextbase, nval]
-  let inspected := StackMachine.set (StackMachine.set copied (register k base) [])
-    (register k (base + 1)) ((copied (register k (base + 1))).drop (index.eval env))
-  have inspectExec : Exec (subtractCounter (register k base) (register k (base + 1))) copied
-      (3 * index.eval env + 2) (true, inspected) :=
-    exec_subtractCounter _ _ (Ne.symm hnextbase) _ copied copyCount
-  have inspectFrame : WorkFrame base copied inspected :=
-    (Frame.set copied [] (Or.inr (Or.inr (by rw [register_val hbase] <;> omega)))).trans
-      (Frame.set _ _ (Or.inr (Or.inr (by rw [register_val hbase'] <;> omega))))
-  have inspectedWork : WorkBound inspected capacity :=
-    (copiedWork.set _ [] (by simp)).set _ _ (Nat.le_trans (by rw [List.length_drop]; exact Nat.sub_le _ _)
-      (copiedWork.register hbase' (by omega) (by omega)))
-  have fullFrame := nf.trans (copyFrame.trans inspectFrame)
-  have inspectedValue : inspected (register k (base + 1)) = input.drop (index.eval env) := by
-    simp [inspected, copied, (work_toBody nf).input hb hk5, hin]
-  cases hdrop : input.drop (index.eval env) with
-  | nil =>
-      have hget : input[index.eval env]? = none := by
-        rw [← List.head?_drop, hdrop]; rfl
-      obtain ⟨bt, out, bex, bf, btime, bwork⟩ := body_after_work_bounded empty hemp er env base (base + 2) input
-        r inspected hb (by omega) he hempty hv hin hs fullFrame capacity hfits.2.1 inspectedWork
-      have hbranch := Exec.branchEmpty (zero := compileBody er (base + 2) zero)
-        (one := compileBody er (base + 2) one) (inspectedValue.trans hdrop) bex
-      refine ⟨_, out, Exec.seq nex (Exec.seq copyExec (Exec.seq inspectExec hbranch)), bf, ?_, bwork⟩
-      have hindex := hfits.1.value
-      simp only [bodyCost]
-      omega
-  | cons bit tail =>
-      cases bit with
-      | false =>
-          have hget : input[index.eval env]? = some false := by
-            rw [← List.head?_drop, hdrop]; rfl
-          obtain ⟨bt, out, bex, bf, btime, bwork⟩ := body_after_work_bounded zero hz er env base (base + 2) input
-            r inspected hb (by omega) he hzero hv hin hs fullFrame capacity hfits.2.2.1 inspectedWork
-          have hbranch := Exec.branchZero (empty := compileBody er (base + 2) empty)
-            (one := compileBody er (base + 2) one) (inspectedValue.trans hdrop) bex
-          refine ⟨_, out, Exec.seq nex (Exec.seq copyExec (Exec.seq inspectExec hbranch)), bf, ?_, bwork⟩
-          have hindex := hfits.1.value
-          simp only [bodyCost]
-          omega
-      | true =>
-          have hget : input[index.eval env]? = some true := by
-            rw [← List.head?_drop, hdrop]; rfl
-          obtain ⟨bt, out, bex, bf, btime, bwork⟩ := body_after_work_bounded one ho er env base (base + 2) input
-            r inspected hb (by omega) he hone hv hin hs fullFrame capacity hfits.2.2.2 inspectedWork
-          have hbranch := Exec.branchOne (empty := compileBody er (base + 2) empty)
-            (zero := compileBody er (base + 2) zero) (inspectedValue.trans hdrop) bex
-          refine ⟨_, out, Exec.seq nex (Exec.seq copyExec (Exec.seq inspectExec hbranch)), bf, ?_, bwork⟩
-          have hindex := hfits.1.value
-          simp only [bodyCost]
-          omega
-
-end Complexity.StackTableauEmitterCompile
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/StackTableauBodyBounds.lean` (module `CobhamLean.Vendor.Complexity.StackTableauBodyBounds`). Core-only source: compatibility preamble. -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/StackTableauBodyBounds.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-@[expose] public section
-
-namespace Complexity.StackTableauEmitterCompile
-
-open StackTableauEmitter
-open StackTableauProgram (Exec)
-
-theorem compile_clause_body_bounded {n : Nat} (literals : List (LiteralExpr n)) :
-    BodyBounded (.clause literals) := by
-  intro k er env base input r hb he hk hv hin hs C hfits hw
-  obtain ⟨time, out, hex, _, _, hf, ht, hw'⟩ := compile_clause_bounded literals er env base input r
-    hb he hk hv hin hs C hfits.2 hfits.1 hw
-  exact ⟨time, out, hex, hf, ht, hw'⟩
-
-theorem compile_seq_bounded {n : Nat} (first second : ClauseProgram n)
-    (hf : BodyBounded first) (hs : BodyBounded second) : BodyBounded (.seq first second) := by
-  intro k er env base input r hb he hk hv hin hscratch C hfits hw
-  have hsize : base + max (programSpace first) (programSpace second) ≤ k + 1 := hk
-  have hk5 : 5 ≤ k + 1 := by omega
-  obtain ⟨st, middle, sex, sframe, stime, swork⟩ := hs er env base input r hb he
-    (by have := Nat.le_max_right (programSpace first) (programSpace second); omega)
-    hv hin hscratch C hfits.2 hw
-  obtain ⟨ft, out, fex, fframe, ftime, fwork⟩ := hf er env base input middle hb he
-    (by have := Nat.le_max_left (programSpace first) (programSpace second); omega)
-    (by intro i; rw [sframe.env er he hk5 i]; exact hv i)
-    ((sframe.input hb hk5).trans hin) ((sframe.scratch hb hk5).trans hscratch) C hfits.1 swork
-  refine ⟨st + ft, out, Exec.seq sex fex, sframe.trans fframe, ?_, fwork⟩
-  change st + ft ≤ bodyCost first C + bodyCost second C
-  omega
-
-theorem body_bounded_correct_of {n : Nat} (program : ClauseProgram n) (hp : BodyBounded program)
-    {k : Nat} (envRegisters : Fin n → Fin (k + 1)) (env : Env n)
-    (base : Nat) (input : SAT.Word) (r : StackMachine.Registers k)
-    (hb : 5 ≤ base)
-    (he : ∀ i, 5 ≤ (envRegisters i).val ∧ (envRegisters i).val < base)
-    (hk : base + programSpace program ≤ k + 1)
-    (hv : ∀ i, r (envRegisters i) = List.replicate (env i) true)
-    (hin : r (register k 1) = input) (hs : r (register k 3) = [])
-    (C : Nat) (hfits : program.Fits input env C) (hw : WorkBound r C) :
-    ∃ time out, Exec (compileBody envRegisters base program) r time (true, out) ∧
-      out (register k 0) = SAT.writeValues SAT.encodeClause (program.emit input env) ++ r (register k 0) ∧
-      out (register k 2) = List.replicate (program.emit input env).length true ++ r (register k 2) ∧
-      BodyFrame base r out ∧ time ≤ bodyCost program C ∧ WorkBound out C := by
-  obtain ⟨time, out, hex, hf, ht, hw'⟩ := hp envRegisters env base input r hb he hk hv hin hs C hfits hw
-  obtain ⟨semanticTime, semanticOut, semanticExec, ho, hc, _⟩ :=
-    compileBody_correct program envRegisters env base input r hb he hk hv hin hs
-  have unique : out = semanticOut := congrArg Prod.snd (exec_result_unique hex semanticExec)
-  subst semanticOut
-  exact ⟨time, out, hex, ho, hc, hf, ht, hw'⟩
-
-/-- Every fixed clause-emitter syntax has a real stack execution bounded by
-a polynomial in a single capacity encompassing all its lexical evaluations. -/
-theorem compileBody_bounded {n : Nat} (program : ClauseProgram n) : BodyBounded program := by
-  induction program with
-  | clause literals => exact compile_clause_body_bounded literals
-  | seq first second ihf ihs => exact compile_seq_bounded first second ihf ihs
-  | forDown bound body ih => exact compile_forDown_bounded bound body ih
-  | ifLe left right yes no ihy ihn => exact compile_ifLe_bounded left right yes no ihy ihn
-  | ifInput index empty zero one ihe ihz iho => exact compile_ifInput_bounded index empty zero one ihe ihz iho
-
-theorem compileBody_bounded_correct {n : Nat} (program : ClauseProgram n)
-    {k : Nat} (envRegisters : Fin n → Fin (k + 1)) (env : Env n)
-    (base : Nat) (input : SAT.Word) (r : StackMachine.Registers k)
-    (hb : 5 ≤ base)
-    (he : ∀ i, 5 ≤ (envRegisters i).val ∧ (envRegisters i).val < base)
-    (hk : base + programSpace program ≤ k + 1)
-    (hv : ∀ i, r (envRegisters i) = List.replicate (env i) true)
-    (hin : r (register k 1) = input) (hs : r (register k 3) = [])
-    (C : Nat) (hfits : program.Fits input env C) (hw : WorkBound r C) :
-    ∃ time out, Exec (compileBody envRegisters base program) r time (true, out) ∧
-      out (register k 0) = SAT.writeValues SAT.encodeClause (program.emit input env) ++ r (register k 0) ∧
-      out (register k 2) = List.replicate (program.emit input env).length true ++ r (register k 2) ∧
-      BodyFrame base r out ∧ time ≤ bodyCost program C ∧ WorkBound out C :=
-  body_bounded_correct_of program (compileBody_bounded program) envRegisters env base input r
-    hb he hk hv hin hs C hfits hw
-
-end Complexity.StackTableauEmitterCompile
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/StackTableauBounds.lean` (module `CobhamLean.Vendor.Complexity.StackTableauBounds`). Core-only source: compatibility preamble. -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/StackTableauBounds.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-/-!
-Syntactic polynomial envelopes for immutable arithmetic and lexically bounded
-clause generation. These bounds are independent of any compiler runtime claim.
--/
-
-@[expose] public section
-
-namespace Complexity.StackTableauEmitter
-
-def NumExpr.upper {n : Nat} : NumExpr n → Nat → Nat
-  | .var _, bound => bound
-  | .const value, _ => value
-  | .add left right, bound => left.upper bound + right.upper bound
-  | .mul left right, bound => left.upper bound * right.upper bound
-  | .sub left _, bound => left.upper bound
-  | .pred value, bound => value.upper bound
-
-theorem NumExpr.eval_le_upper {n : Nat} (expr : NumExpr n) (env : Env n) (bound : Nat)
-    (henv : ∀ i, env i ≤ bound) : expr.eval env ≤ expr.upper bound := by
-  induction expr with
-  | var i => exact henv i
-  | const value => exact Nat.le_refl _
-  | add left right ihl ihr => exact Nat.add_le_add ihl ihr
-  | mul left right ihl ihr => exact Nat.mul_le_mul ihl ihr
-  | sub left right ihl _ => exact Nat.le_trans (Nat.sub_le _ _) ihl
-  | pred value ih => exact Nat.le_trans (Nat.sub_le _ _) ih
-
-theorem NumExpr.upper_mono {n : Nat} (expr : NumExpr n) {a b : Nat} (h : a ≤ b) :
-    expr.upper a ≤ expr.upper b := by
-  induction expr with
-  | var _ => exact h
-  | const _ => exact Nat.le_refl _
-  | add _ _ ihl ihr => exact Nat.add_le_add ihl ihr
-  | mul _ _ ihl ihr => exact Nat.mul_le_mul ihl ihr
-  | sub _ _ ihl _ => exact ihl
-  | pred _ ih => exact ih
-
-theorem NumExpr.upper_polynomial {n : Nat} (expr : NumExpr n) :
-    PolynomialBound expr.upper := by
-  induction expr with
-  | var _ => exact PolynomialBound.identity
-  | const value => exact PolynomialBound.constant value
-  | add _ _ ihl ihr => exact ihl.add ihr
-  | mul _ _ ihl ihr => exact ihl.mul ihr
-  | sub _ _ ihl _ => exact ihl
-  | pred _ ih => exact ih
-
-/-- A bound on every arithmetic subexpression, including discarded operands
-of subtraction, sufficient for evaluating an expression with unary counters. -/
-def NumExpr.magnitude {n : Nat} : NumExpr n → Nat → Nat
-  | .var _, bound => bound
-  | .const value, _ => value
-  | .add left right, bound => left.magnitude bound + right.magnitude bound
-  | .mul left right, bound =>
-      left.magnitude bound + right.magnitude bound + left.magnitude bound * right.magnitude bound
-  | .sub left right, bound => left.magnitude bound + right.magnitude bound
-  | .pred value, bound => value.magnitude bound
-
-theorem NumExpr.upper_le_magnitude {n : Nat} (expr : NumExpr n) (bound : Nat) :
-    expr.upper bound ≤ expr.magnitude bound := by
-  induction expr with
-  | var _ => exact Nat.le_refl _
-  | const _ => exact Nat.le_refl _
-  | add _ _ ihl ihr => exact Nat.add_le_add ihl ihr
-  | mul left right ihl ihr =>
-    exact Nat.le_trans (Nat.mul_le_mul ihl ihr) (Nat.le_add_left _ _)
-  | sub left right ihl _ => exact Nat.le_trans ihl (Nat.le_add_right _ _)
-  | pred _ ih => exact ih
-
-theorem NumExpr.magnitude_polynomial {n : Nat} (expr : NumExpr n) :
-    PolynomialBound expr.magnitude := by
-  induction expr with
-  | var _ => exact PolynomialBound.identity
-  | const value => exact PolynomialBound.constant value
-  | add _ _ ihl ihr => exact ihl.add ihr
-  | mul _ _ ihl ihr => exact (ihl.add ihr).add (ihl.mul ihr)
-  | sub _ _ ihl ihr => exact ihl.add ihr
-  | pred _ ih => exact ih
-
-def literalBitsBound {n : Nat} : List (LiteralExpr n) → Nat → Nat
-  | [], _ => 1
-  | literal :: rest, bound => literal.index.upper bound + 3 + literalBitsBound rest bound
-
-theorem literalBitsBound_polynomial {n : Nat} (literals : List (LiteralExpr n)) :
-    PolynomialBound (literalBitsBound literals) := by
-  induction literals with
-  | nil => exact PolynomialBound.constant 1
-  | cons literal rest ih =>
-    exact (literal.index.upper_polynomial.add (PolynomialBound.constant 3)).add ih
-
-theorem encodeClause_length_le_literalBitsBound {n : Nat} (literals : List (LiteralExpr n))
-    (env : Env n) (bound : Nat) (henv : ∀ i, env i ≤ bound) :
-    (SAT.encodeClause (literals.map (fun l => l.eval env))).length ≤
-      literalBitsBound literals bound := by
-  induction literals with
-  | nil => exact Nat.le_refl _
-  | cons literal rest ih =>
-    rw [List.map_cons, SATBounds.encodeClause_cons_length]
-    exact Nat.add_le_add
-      (Nat.add_le_add_right (literal.index.eval_le_upper env bound henv) 3) ih
-
-/-- Combined clause-header and clause-body serialization cost, omitting the
-one final formula terminator. It is additive over clause concatenation. -/
-def formulaWeight : SAT.CNF → Nat
-  | [] => 0
-  | clause :: rest => (SAT.encodeClause clause).length + 1 + formulaWeight rest
-
-@[simp] theorem formulaWeight_append (first second : SAT.CNF) :
-    formulaWeight (first ++ second) = formulaWeight first + formulaWeight second := by
-  induction first with
-  | nil => simp [formulaWeight]
-  | cons clause rest ih => simp [formulaWeight, ih, Nat.add_assoc]
-
-@[simp] theorem encode_length_eq_formulaWeight (formula : SAT.CNF) :
-    (SAT.encode formula).length = formulaWeight formula + 1 := by
-  induction formula with
-  | nil => rfl
-  | cons clause rest ih => simp [SATBounds.encode_cons_length, formulaWeight, ih, Nat.add_assoc]
-
-
-theorem length_le_formulaWeight (formula : SAT.CNF) : formula.length ≤ formulaWeight formula := by
-  induction formula with
-  | nil => exact Nat.le_refl _
-  | cons clause rest ih =>
-    simp only [List.length_cons, formulaWeight]
-    omega
-
-def ClauseProgram.outputBound {n : Nat} : ClauseProgram n → Nat → Nat
-  | .clause literals, bound => literalBitsBound literals bound + 1
-  | .seq first second, bound => first.outputBound bound + second.outputBound bound
-  | .forDown expr body, bound => expr.upper bound * body.outputBound (expr.upper bound + bound)
-  | .ifLe _ _ yes no, bound => yes.outputBound bound + no.outputBound bound
-  | .ifInput _ empty zero one, bound =>
-      empty.outputBound bound + zero.outputBound bound + one.outputBound bound
-
-theorem weight_flatMap_le {α : Type} (xs : List α) (body : α → SAT.CNF) (bound : Nat)
-    (h : ∀ x ∈ xs, formulaWeight (body x) ≤ bound) :
-    formulaWeight (xs.flatMap body) ≤ xs.length * bound := by
-  induction xs with
-  | nil => simp [formulaWeight]
-  | cons x xs ih =>
-    have hx := h x List.mem_cons_self
-    have ht := ih (fun y hy => h y (List.mem_cons_of_mem x hy))
-    simpa [Nat.add_mul, Nat.add_assoc, Nat.add_comm] using Nat.add_le_add hx ht
-
-theorem ClauseProgram.outputBound_polynomial {n : Nat} (program : ClauseProgram n) :
-    PolynomialBound program.outputBound := by
-  induction program with
-  | clause literals => exact (literalBitsBound_polynomial literals).add (PolynomialBound.constant 1)
-  | seq _ _ ihfirst ihsecond => exact ihfirst.add ihsecond
-  | forDown expr body ih =>
-    exact expr.upper_polynomial.mul (ih.comp (expr.upper_polynomial.add PolynomialBound.identity))
-  | ifLe _ _ _ _ ihyes ihno => exact ihyes.add ihno
-  | ifInput _ _ _ _ ihempty ihzero ihone => exact (ihempty.add ihzero).add ihone
-
-theorem ClauseProgram.weight_emit_le {n : Nat} (program : ClauseProgram n) (input : SAT.Word)
-    (env : Env n) (bound : Nat) (henv : ∀ i, env i ≤ bound) :
-    formulaWeight (program.emit input env) ≤ program.outputBound bound := by
-  induction program generalizing bound with
-  | clause literals =>
-    exact Nat.add_le_add_right (encodeClause_length_le_literalBitsBound literals env bound henv) 1
-  | seq first second ihfirst ihsecond =>
-    simpa [ClauseProgram.emit, ClauseProgram.outputBound] using Nat.add_le_add (ihfirst env bound henv) (ihsecond env bound henv)
-  | forDown expr body ih =>
-    have hx := expr.eval_le_upper env bound henv
-    have hall : ∀ i ∈ (List.range (expr.eval env)).reverse,
-        formulaWeight (body.emit input (extend i env)) ≤
-          body.outputBound (expr.upper bound + bound) := by
-      intro i hi
-      have hi' : i < expr.eval env := by simpa using hi
-      apply ih (extend i env) (expr.upper bound + bound)
-      intro j
-      induction j using Fin.cases with
-      | zero => exact Nat.le_trans (Nat.le_of_lt hi') (Nat.le_trans hx (Nat.le_add_right _ _))
-      | succ j => exact Nat.le_trans (henv j) (Nat.le_add_left _ _)
-    have hflat := weight_flatMap_le _ _ _ hall
-    simp only [List.length_reverse, List.length_range] at hflat
-    exact Nat.le_trans hflat (Nat.mul_le_mul_right _ hx)
-  | ifLe left right yes no ihyes ihno =>
-    simp only [ClauseProgram.emit, ClauseProgram.outputBound]
-    split
-    · exact Nat.le_trans (ihyes env bound henv) (Nat.le_add_right _ _)
-    · exact Nat.le_trans (ihno env bound henv) (Nat.le_add_left _ _)
-  | ifInput index empty zero one ihempty ihzero ihone =>
-    have he := ihempty env bound henv
-    have hz := ihzero env bound henv
-    have ho := ihone env bound henv
-    simp only [ClauseProgram.emit, ClauseProgram.outputBound]
-    split
-    · omega
-    · omega
-    · omega
-
-
-theorem ClauseProgram.length_emit_le {n : Nat} (program : ClauseProgram n) (input : SAT.Word)
-    (env : Env n) (bound : Nat) (henv : ∀ i, env i ≤ bound) :
-    (program.emit input env).length ≤ program.outputBound bound :=
-  Nat.le_trans (length_le_formulaWeight _) (program.weight_emit_le input env bound henv)
-
-end Complexity.StackTableauEmitter
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/StackTableauMachineBounds.lean` (module `CobhamLean.Vendor.Complexity.StackTableauMachineBounds`). Core-only source: compatibility preamble. 1 proof-step rewrite(s). -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/StackTableauMachineBounds.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-@[expose] public section
-
-namespace Complexity.StackTableauEmitterCompile
-
-open StackTableauEmitter
-open StackTableauProgram (Command Exec)
-open StackMachine (Registers)
-
-/-- Bound on all elementary instructions, including input preservation and the
-serialized formula's clause-count header. -/
-def machineBudget (program : ClauseProgram 1) (n : Nat) : Nat :=
-  11 * n + 20 + bodyCost program (program.envelope n) + 5 * program.outputBound n
-
-theorem machineBudget_polynomial (program : ClauseProgram 1) : PolynomialBound (machineBudget program) :=
-  ((((PolynomialBound.constant 11).mul PolynomialBound.identity).add (PolynomialBound.constant 20)).add
-    ((polynomialBound_bodyCost program).comp program.envelope_polynomial)).add
-    ((PolynomialBound.constant 5).mul program.outputBound_polynomial)
-
-/-- Total execution of the concrete finite compiler, with an actual polynomial
-step bound on every binary input and exact serialized output. -/
-theorem machine_bounded_correct (program : ClauseProgram 1) (input : SAT.Word) :
-    ∃ time out, time ≤ machineBudget program input.length ∧
-      StackMachine.runInput (machine program) time input = some (true, out) ∧
-      out 0 = SAT.encode (program.emit input (fun _ => input.length)) := by
-  let k := 6 + programSpace program
-  let r : Registers k := fun j => if j = 0 then input else []
-  have hk : 6 ≤ k := by dsimp [k]; omega
-  have h01 : register k 0 ≠ register k 1 := register_ne (by omega) (by omega) (by omega)
-  have h03 : register k 0 ≠ register k 3 := register_ne (by omega) (by omega) (by omega)
-  have h13 : register k 1 ≠ register k 3 := register_ne (by omega) (by omega) (by omega)
-  have h15 : register k 1 ≠ register k 5 := register_ne (by omega) (by omega) (by omega)
-  have h53 : register k 5 ≠ register k 3 := register_ne (by omega) (by omega) (by omega)
-  have hz : register k 0 = 0 := by apply Fin.ext; exact register_val (by omega)
-  have hval {a : Nat} (ha : a < k + 1) : (register k a).val = a := register_val ha
-  have hr {a : Nat} (ha : a < k + 1) : r (register k a) = if a = 0 then input else [] := by
-    simp only [r]
-    congr 1
-    apply propext
-    constructor
-    · intro h; have := congrArg Fin.val h; simpa [hval ha] using this
-    · intro h; subst a; exact hz
-  let copied := StackMachine.set r (register k 1) (r (register k 0))
-  have hc : Exec (.copy (register k 0) (register k 1) (register k 3)) r _ (true, copied) :=
-    Exec.copy h01 h03 h13 (by rw [hr (by omega)]; rfl)
-  let cleared := StackMachine.set copied (register k 0) []
-  have hclear : Exec (.clear (register k 0)) copied _ (true, cleared) := Exec.clear _ _
-  have hsc : cleared (register k 3) = [] := by
-    simp [cleared, copied, Ne.symm h03, Ne.symm h13, hr (a := 3) (by omega)]
-  let ready := StackMachine.set cleared (register k 5) (List.replicate (cleared (register k 1)).length true)
-  have hlen : Exec (.length (register k 1) (register k 5) (register k 3)) cleared _ (true, ready) :=
-    Exec.length h15 h13 h53 hsc
-  have hinput : ready (register k 1) = input := by
-    simp [ready, cleared, copied, h15, Ne.symm h01, hr (a := 0) (by omega)]
-  have henv : ∀ i : Fin 1, ready ((fun _ => register k 5) i) = List.replicate input.length true := by
-    intro i
-    simp [ready, cleared, copied, Ne.symm h01, hr (a := 0) (by omega)]
-  have hsready : ready (register k 3) = [] := by simp [ready, Ne.symm h53, hsc]
-  have houtready : ready (register k 0) = [] := by
-    simp [ready, cleared, register_ne (k := k) (a := 0) (b := 5) (by omega) (by omega) (by omega)]
-  have hcountready : ready (register k 2) = [] := by
-    simp [ready, cleared, copied,
-      register_ne (k := k) (a := 2) (b := 5) (by omega) (by omega) (by omega),
-      register_ne (k := k) (a := 2) (b := 0) (by omega) (by omega) (by omega),
-      register_ne (k := k) (a := 2) (b := 1) (by omega) (by omega) (by omega), hr (a := 2) (by omega)]
-  let C := program.envelope input.length
-  have hnC : input.length ≤ C := program.envelope_ge input.length
-  have hwr : WorkBound r C := by
-    intro j h0 h2
-    have hj : j ≠ 0 := by intro h; subst j; simp at h0
-    simp [r, hj]
-  have hwcopied : WorkBound copied C := hwr.set _ _ (by rw [hr (by omega)]; simpa using hnC)
-  have hwcleared : WorkBound cleared C := hwcopied.set _ _ (by simp)
-  have hwready : WorkBound ready C := hwcleared.set _ _ (by
-    simp [cleared, copied, Ne.symm h01, hr (a := 0) (by omega)]
-    exact hnC)
-  obtain ⟨bt, bodyout, bex, bo, bc, bf, hbt, _⟩ := compileBody_bounded_correct program (fun _ => register k 5)
-    (fun _ => input.length) 6 input ready (by omega)
-    (by intro i; rw [register_val (by omega)] <;> omega) (by dsimp [k]; omega) henv hinput hsready
-    C (program.fits_envelope input (fun _ => input.length) input.length (fun _ => Nat.le_refl _)) hwready
-  have hbsc : bodyout (register k 3) = [] := (bf.scratch (by omega) (by omega)).trans hsready
-  have header := Exec.prependNat
-    (register_ne (k := k) (a := 2) (b := 0) (by omega) (by omega) (by omega))
-    (register_ne (k := k) (a := 2) (b := 3) (by omega) (by omega) (by omega)) h03 hbsc
-  have hex := Exec.seq hc (Exec.seq hclear (Exec.seq hlen (Exec.seq bex header)))
-  have hinit1 : (r (register k 1)).length + 5 * (r (register k 0)).length + 6 =
-      5 * input.length + 6 := by rw [hr (by omega), hr (by omega)]; simp
-  have hinit2 : (copied (register k 0)).length + 2 = input.length + 2 := by
-    simp [copied, h01, hr (a := 0) (by omega)]
-  have hinit3 : (cleared (register k 5)).length + 5 * (cleared (register k 1)).length + 6 =
-      5 * input.length + 6 := by
-    simp [cleared, copied, Ne.symm h01,
-      register_ne (k := k) (a := 5) (b := 0) (by omega) (by omega) (by omega),
-      register_ne (k := k) (a := 5) (b := 1) (by omega) (by omega) (by omega),
-      hr (a := 5) (by omega), hr (a := 0) (by omega)]
-  have hcount : (bodyout (register k 2)).length ≤ program.outputBound input.length := by
-    rw [bc, hcountready]
-    simp only [List.append_nil, List.length_replicate]
-    exact program.length_emit_le input (fun _ => input.length) input.length (fun _ => Nat.le_refl _)
-  refine ⟨_, _, ?_, hex.machine_run, ?_⟩
-  · change (r (register k 1)).length + 5 * (r (register k 0)).length + 6 +
-      ((copied (register k 0)).length + 2 +
-      ((cleared (register k 5)).length + 5 * (cleared (register k 1)).length + 6 +
-      (bt + (5 * (bodyout (register k 2)).length + 6)))) ≤ _
-    rw [hinit1, hinit2, hinit3]
-    dsimp [machineBudget]
-    dsimp [C] at hbt
-    omega
-  · change StackMachine.set bodyout (register k 0)
-      (SAT.writeNat (bodyout (register k 2)).length ++ bodyout (register k 0)) (0 : Fin (k + 1)) = _
-    rw [← hz]
-    simp only [StackMachine.set_same]
-    rw [bc, bo, hcountready, houtready]
-    simp [SAT.encode, SAT.writeList]
-
-end Complexity.StackTableauEmitterCompile
-
-namespace Complexity.StackTableauEmitter
-
-/-- Every fixed emitter is polynomial-time on the original single-tape model.
-This follows from counted execution, not merely a bound on output length. -/
-theorem polyTime_emitter (program : ClauseProgram 1) :
-    PolyTime (fun input => SAT.encode (program.emit input (fun _ => input.length))) :=
-  StackCompile.polyTime_of_stack (StackTableauEmitterCompile.machine program)
-    (StackTableauEmitterCompile.machineBudget program)
-    (StackTableauEmitterCompile.machineBudget_polynomial program)
-    (StackTableauEmitterCompile.machine_bounded_correct program)
-
-end Complexity.StackTableauEmitter
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/ChainThreeSAT.lean` (module `CobhamLean.Vendor.Complexity.ChainThreeSAT`). Core-only source: compatibility preamble. 1 proof-step rewrite(s). -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/ChainThreeSAT.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-/-!
-# The implication-chain SAT-to-3-SAT reduction
-
-Clauses are emitted by prepending, matching the concrete serializer. Each input
-literal contributes `z_(i+1) ∨ literal ∨ ¬z_i`; endpoint units force the first
-fresh variable true and the last false. All freshness intervals are explicit.
-These are semantic and size theorems; runtime is proved by the stack compiler.
--/
-
-@[expose] public section
-
-namespace Complexity.ChainThreeSAT
-
-open Complexity.SAT Complexity.ThreeSAT
-
-def implicationClause (n : Nat) (l : Literal) : Clause := [pos (n + 1), l, neg n]
-
-def chainEnd (n : Nat) : Clause → CNF
-  | [] => [[neg n]]
-  | l :: rest => chainEnd (n + 1) rest ++ [implicationClause n l]
-
-def chainClause (n : Nat) (c : Clause) : CNF := chainEnd n c ++ [[pos n]]
-
-/-- Each completed chunk is prepended to the preceding chunks. -/
-def chainCNF (n : Nat) : CNF → CNF
-  | [] => []
-  | c :: rest => chainCNF (n + c.length + 1) rest ++ chainClause n c
-
-theorem chainEnd_three (n : Nat) (c : Clause) : IsThreeCNF (chainEnd n c) := by
-  induction c generalizing n with
-  | nil => simp [chainEnd, IsThreeCNF]
-  | cons l c ih =>
-    intro d hd
-    simp only [chainEnd, List.mem_append, List.mem_singleton] at hd
-    rcases hd with hd | rfl
-    · exact ih (n + 1) d hd
-    · simp [implicationClause]
-
-theorem chainClause_three (n : Nat) (c : Clause) : IsThreeCNF (chainClause n c) := by
-  intro d hd
-  simp only [chainClause, List.mem_append, List.mem_singleton] at hd
-  rcases hd with hd | rfl
-  · exact chainEnd_three n c d hd
-  · simp
-
-theorem chainCNF_three (n : Nat) (f : CNF) : IsThreeCNF (chainCNF n f) := by
-  induction f generalizing n with
-  | nil => simp [chainCNF, IsThreeCNF]
-  | cons c rest ih =>
-    intro d hd
-    simp only [chainCNF, List.mem_append] at hd
-    rcases hd with hd | hd
-    · exact ih _ d hd
-    · exact chainClause_three n c d hd
-
-theorem chainEnd_length (n : Nat) (c : Clause) : (chainEnd n c).length = c.length + 1 := by
-  induction c generalizing n with
-  | nil => rfl
-  | cons l c ih => simp [chainEnd, ih, Nat.add_assoc]
-
-theorem chainClause_length (n : Nat) (c : Clause) : (chainClause n c).length = c.length + 2 := by
-  simp [chainClause, chainEnd_length, Nat.add_assoc]
-
-theorem chainCNF_length (n : Nat) (f : CNF) : (chainCNF n f).length = formulaSize f + f.length := by
-  induction f generalizing n with
-  | nil => rfl
-  | cons c f ih =>
-    simp only [chainCNF, List.length_append, chainClause_length, ih, formulaSize, List.length_cons]
-    omega
-
-theorem chainEnd_below (n : Nat) (c : Clause) (hc : ClauseBelow n c) :
-    CNFBelow (n + c.length + 1) (chainEnd n c) := by
-  induction c generalizing n with
-  | nil => simp [chainEnd, CNFBelow, ClauseBelow, neg]
-  | cons l c ih =>
-    have hl : l.var < n := hc l (by simp)
-    have ht : ClauseBelow (n + 1) c := by
-      intro x hx
-      have h := hc x (by simp [hx])
-      omega
-    intro d hd
-    simp only [chainEnd, List.mem_append, List.mem_singleton] at hd
-    rcases hd with hd | rfl
-    · have hh := ih (n + 1) ht d hd
-      simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using hh
-    · intro x hx
-      simp only [implicationClause, List.mem_cons, List.not_mem_nil, or_false] at hx
-      rcases hx with rfl | rfl | rfl <;> simp [pos, neg] <;> omega
-
-theorem chainClause_below (n : Nat) (c : Clause) (hc : ClauseBelow n c) :
-    CNFBelow (n + c.length + 1) (chainClause n c) := by
-  intro d hd
-  simp only [chainClause, List.mem_append, List.mem_singleton] at hd
-  rcases hd with hd | rfl
-  · exact chainEnd_below n c hc d hd
-  · simp [ClauseBelow, pos] <;> omega
-
-theorem chainEnd_sound (n : Nat) (c : Clause) (a : Assignment)
-    (hs : evalCNF a (chainEnd n c) = true) (hn : a n = true) : evalClause a c = true := by
-  induction c generalizing n with
-  | nil => simp [chainEnd, hn] at hs
-  | cons l c ih =>
-    have hh : evalCNF a (chainEnd (n + 1) c) = true ∧
-        evalClause a (implicationClause n l) = true := by
-      simpa [chainEnd, evalCNF_append, Bool.and_eq_true] using hs
-    have htail := ih (n + 1) hh.1
-    simp only [implicationClause, evalClause_cons, evalClause_nil, eval_pos, eval_neg,
-      hn, Bool.not_true, Bool.or_false] at hh
-    cases hv : evalLiteral a l with
-    | true => simp [hv]
-    | false =>
-      have hnext : a (n + 1) = true := by simpa [hv] using hh.2
-      simp [hv, htail hnext]
-
-theorem chainClause_sound (n : Nat) (c : Clause) (a : Assignment)
-    (hs : evalCNF a (chainClause n c) = true) : evalClause a c = true := by
-  have hh : evalCNF a (chainEnd n c) = true ∧ a n = true := by
-    simpa [chainClause, evalCNF_append, Bool.and_eq_true] using hs
-  exact chainEnd_sound n c a hh.1 hh.2
-
-/-- The initial fresh variable records the disjunction of the original clause. -/
-theorem chainEnd_complete (n : Nat) (c : Clause) (a : Assignment) (hc : ClauseBelow n c) :
-    ∃ b, AgreesBelow n a b ∧ b n = evalClause a c ∧ evalCNF b (chainEnd n c) = true := by
-  induction c generalizing n a with
-  | nil =>
-    let b : Assignment := fun i => if i = n then false else a i
-    refine ⟨b, ?_, ?_, ?_⟩
-    · intro i hi; simp [b, Nat.ne_of_lt hi]
-    · simp [b]
-    · simp [chainEnd, b]
-  | cons l c ih =>
-    have hl : l.var < n := hc l (by simp)
-    have ht : ClauseBelow n c := by intro x hx; exact hc x (by simp [hx])
-    let a' : Assignment := fun i => if i = n then evalClause a (l :: c) else a i
-    have hagree : AgreesBelow n a a' := by
-      intro i hi; simp [a', Nat.ne_of_lt hi]
-    have ht' : ClauseBelow (n + 1) c := by
-      intro x hx; have hh := ht x hx; omega
-    obtain ⟨b, hab, hbNext, hbTail⟩ := ih (n + 1) a' ht'
-    have hfinalAgree : AgreesBelow n a b := by
-      intro i hi; exact (hagree i hi).trans (hab i (by omega))
-    have hbStart : b n = evalClause a (l :: c) := by
-      rw [← hab n (by omega)]
-      simp [a']
-    have hbNext' : b (n + 1) = evalClause a c := by
-      rw [hbNext, ← evalClause_agrees ht hagree]
-    have hbLit : evalLiteral b l = evalLiteral a l := by
-      simp [evalLiteral, ← hfinalAgree l.var hl]
-    refine ⟨b, hfinalAgree, hbStart, ?_⟩
-    have himp : evalClause b (implicationClause n l) = true := by
-      simp only [implicationClause, evalClause_cons, evalClause_nil, eval_pos, eval_neg,
-        Bool.or_false, hbNext', hbStart, hbLit]
-      cases evalLiteral a l <;> cases evalClause a c <;> rfl
-    simp [chainEnd, evalCNF_append, hbTail, himp]
-
-theorem chainClause_complete (n : Nat) (c : Clause) (a : Assignment)
-    (hc : ClauseBelow n c) (ha : evalClause a c = true) :
-    ∃ b, AgreesBelow n a b ∧ evalCNF b (chainClause n c) = true := by
-  obtain ⟨b, hab, hb, hs⟩ := chainEnd_complete n c a hc
-  refine ⟨b, hab, ?_⟩
-  simp [chainClause, evalCNF_append, hs, hb, ha]
-
-theorem chainCNF_below (n : Nat) (f : CNF) (hf : CNFBelow n f) :
-    CNFBelow (n + formulaSize f) (chainCNF n f) := by
-  induction f generalizing n with
-  | nil => simp [chainCNF, CNFBelow]
-  | cons c rest ih =>
-    have hc : ClauseBelow n c := hf c (by simp)
-    have ht : CNFBelow (n + c.length + 1) rest := by
-      intro d hd l hl
-      have hh := hf d (by simp [hd]) l hl
-      omega
-    have htail := ih (n + c.length + 1) ht
-    have hhead := chainClause_below n c hc
-    intro d hd l hl
-    simp only [chainCNF, List.mem_append] at hd
-    rcases hd with hd | hd
-    · have hh := htail d hd l hl
-      simp only [formulaSize]
-      omega
-    · have hh := hhead d hd l hl
-      simp only [formulaSize]
-      omega
-
-theorem chainCNF_sound (n : Nat) (f : CNF) (a : Assignment)
-    (hs : evalCNF a (chainCNF n f) = true) : evalCNF a f = true := by
-  induction f generalizing n with
-  | nil => rfl
-  | cons c rest ih =>
-    have hh : evalCNF a (chainCNF (n + c.length + 1) rest) = true ∧
-        evalCNF a (chainClause n c) = true := by
-      simpa [chainCNF, evalCNF_append, Bool.and_eq_true] using hs
-    simp only [evalCNF_cons, Bool.and_eq_true]
-    exact ⟨chainClause_sound n c a hh.2, ih _ hh.1⟩
-
-theorem chainCNF_complete (n : Nat) (f : CNF) (a : Assignment)
-    (hf : CNFBelow n f) (ha : evalCNF a f = true) :
-    ∃ b, AgreesBelow n a b ∧ evalCNF b (chainCNF n f) = true := by
-  induction f generalizing n a with
-  | nil => exact ⟨a, by intro i hi; rfl, rfl⟩
-  | cons c rest ih =>
-    have hc : ClauseBelow n c := hf c (by simp)
-    have hr : CNFBelow n rest := by intro d hd; exact hf d (by simp [hd])
-    have hp : evalClause a c = true ∧ evalCNF a rest = true := by
-      simpa only [evalCNF_cons, Bool.and_eq_true] using ha
-    obtain ⟨b, hab, hb⟩ := chainClause_complete n c a hc hp.1
-    have hrest : evalCNF b rest = true := by
-      rw [← evalCNF_agrees hr hab]
-      exact hp.2
-    have hrnext : CNFBelow (n + c.length + 1) rest := by
-      intro d hd l hl
-      have hh := hr d hd l hl
-      omega
-    obtain ⟨d, hbd, hd⟩ := ih (n + c.length + 1) b hrnext hrest
-    refine ⟨d, ?_, ?_⟩
-    · intro i hi
-      exact (hab i hi).trans (hbd i (by omega))
-    · have hhead : evalCNF d (chainClause n c) = true := by
-        rw [← evalCNF_agrees (chainClause_below n c hc) hbd]
-        exact hb
-      simp [chainCNF, evalCNF_append, hd, hhead]
-
-theorem chainCNF_equisatisfiable (n : Nat) (f : CNF) (hf : CNFBelow n f) :
-    Satisfiable (chainCNF n f) ↔ Satisfiable f := by
-  constructor
-  · intro ⟨a, ha⟩
-    exact ⟨a, chainCNF_sound n f a ha⟩
-  · intro ⟨a, ha⟩
-    obtain ⟨b, _, hb⟩ := chainCNF_complete n f a hf ha
-    exact ⟨b, hb⟩
-
-theorem decoded_below_length {input : Word} {f : CNF} (hd : decode input = some f) :
-    CNFBelow input.length f := by
-  have hin := (Complexity.SAT.decode_eq_some_iff input f).mp hd
-  have hb := SATBounds.variableBound_le_encode_length f
-  rw [hin]
-  intro c hc l hl
-  have hv := input_below_bound f c hc l hl
-  omega
-
-/-- Runtime allocates fresh variables beginning at the entire encoded input length. -/
-def reduceWord (input : Word) : Word :=
-  match decode input with
-  | none => encode [[]]
-  | some f => encode (chainCNF input.length f)
-
-theorem reduceWord_correct (input : Word) :
-    SAT input ↔ SAT.ThreeSAT (reduceWord input) := by
-  cases hd : decode input with
-  | none =>
-    simp [SAT_iff_decode, hd, reduceWord, Satisfiable, evalCNF, evalClause]
-  | some f =>
-    have hs := chainCNF_equisatisfiable input.length f (decoded_below_length hd)
-    simp [SAT_iff_decode, hd, reduceWord, ThreeSAT_encode_iff, chainCNF_three, hs]
-
-theorem formula_length_le_size (f : CNF) : f.length ≤ formulaSize f := by
-  induction f with
-  | nil => exact Nat.le_refl 0
-  | cons c f ih => simp only [List.length_cons, formulaSize]; omega
-
-/-- The concrete unary serialization has a quadratic output-size bound. -/
-theorem reduceWord_length (input : Word) :
-    (reduceWord input).length ≤ (6 * input.length + 8) * (2 * input.length) + 3 := by
-  cases hd : decode input with
-  | none => simp [reduceWord, hd, encode, encodeClause, writeList, writeValues, writeNat]
-  | some f =>
-    have hin := (Complexity.SAT.decode_eq_some_iff input f).mp hd
-    have hsize : formulaSize f ≤ input.length := by
-      rw [hin]
-      exact SATBounds.formulaSize_le_encode_length f
-    have hcount := formula_length_le_size f
-    have hout := SATBounds.encode_three_length_le (input.length + formulaSize f)
-      (chainCNF input.length f) (chainCNF_below input.length f (decoded_below_length hd))
-      (chainCNF_three input.length f)
-    rw [chainCNF_length] at hout
-    have hp := Nat.mul_le_mul (show 3 * (input.length + formulaSize f) + 8 ≤ 6 * input.length + 8 by omega)
-      (show formulaSize f + f.length ≤ 2 * input.length by omega)
-    simp only [reduceWord, hd]
-    omega
-
-end Complexity.ChainThreeSAT
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/StackThreeSAT.lean` (module `CobhamLean.Vendor.Complexity.StackThreeSAT`). Core-only source: compatibility preamble. 4 proof-step rewrite(s). -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/StackThreeSAT.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-/-!
-# A polynomial-time finite stack transducer from SAT to 3-SAT
-
-Unary parsing, fresh-variable allocation, clause serialization, and malformed-input
-recovery are performed by explicit finite programs. The complete machine halts
-on every input within `4096 * (input.length + 1)^4` primitive instructions.
-Its equivalence to the implication-chain reduction is proved separately in
-`StackThreeSATSemantics`; `StackThreeSATReduction` transfers this runtime to the
-original single-tape machine model.
--/
-@[expose] public section
-namespace Complexity.StackThreeSAT
-open StackMachine (Registers set)
-open StackProgram StackWords StackParse StackTableauArithmetic
-open SAT
-
-/-- Prepend a fixed compile-time word, using one literal push per bit. -/
-def prependWord {k : Nat} (output : Fin (k + 1)) (word : Word) :
-    Program k (Fin (word.length + 1)) where
-  start := ⟨word.length, by omega⟩
-  code q := if h : q.val = 0 then .halt true else
-    .push output word[q.val - 1] (⟨q.val - 1, by have := q.isLt; omega⟩)
-
-def prependWordEncoding (word : Word) : Encoding (Fin (word.length + 1)) :=
-  Encoding.fin word.length
-
-theorem exec_prependWord_aux {k : Nat} (output : Fin (k + 1)) (word : Word)
-    (n : Nat) (hn : n ≤ word.length) (r : Registers k) :
-    Exec (prependWord output word) ⟨n, by omega⟩ r (n + 1)
-      (true, set r output (word.take n ++ r output)) := by
-  induction n generalizing r with
-  | zero =>
-    simpa [set_unchanged] using (Exec.halt (p := prependWord output word)
-      (q := (0 : Fin (word.length + 1))) (r := r) (by simp [StackProgram.step, prependWord]))
-  | succ n ih =>
-    have hlt : n < word.length := by omega
-    let r' := set r output (word[n] :: r output)
-    have he := ih (by omega) r'
-    have hs : StackProgram.step (prependWord output word) ⟨n + 1, by omega⟩ r =
-        .inr (⟨n, by omega⟩, r') := by
-      simp [StackProgram.step, prependWord, r']
-    have h := Exec.next hs he
-    have ho : set r' output (word.take n ++ r' output) =
-        set r output (word.take (n + 1) ++ r output) := by
-      rw [List.take_succ_eq_append_getElem hlt]
-      simp only [r', StackMachine.set_same, set_overwrite, List.append_assoc, List.singleton_append]
-    simpa only [ho, Nat.add_assoc] using h
-
-theorem exec_prependWord {k : Nat} (output : Fin (k + 1)) (word : Word)
-    (r : Registers k) :
-    Exec (prependWord output word) (prependWord output word).start r (word.length + 1)
-      (true, set r output (word ++ r output)) := by
-  simpa [prependWord, List.take_length] using exec_prependWord_aux output word
-    word.length (Nat.le_refl _) r
-
-/-- A fixed unary header uses width+2 genuine instructions. -/
-def prependHeader {k : Nat} (output : Fin (k + 1)) (width : Nat) :=
-  prependWord output (writeNat width)
-
-theorem exec_prependHeader {k : Nat} (output : Fin (k + 1)) (width : Nat)
-    (r : Registers k) :
-    Exec (prependHeader output width) (prependHeader output width).start r (width + 2)
-      (true, set r output (writeNat width ++ r output)) := by
-  simpa [prependHeader, SATBounds.writeNat_length, Nat.add_assoc] using
-    exec_prependWord output (writeNat width) r
-
-abbrev ReadLiteralLabel := Sum Unit (Sum Unit
-  (Sum (Sum Bool (Sum (Sum Bool (Fin 4)) PrependLiteralLabel))
-       (Sum Bool (Sum (Sum Bool (Fin 4)) PrependLiteralLabel))))
-
-/-- Consume a literal with known sign; reject a missing variable-index terminator. -/
-def readLiteralSign {k : Nat} (source varReg output scratch : Fin (k + 1))
-    (sign : Bool) :=
-  seq (pop source) (seq (readUnary source varReg)
-    (prependLiteral varReg output scratch sign))
-
-def readLiteralSignEncoding :=
-  Encoding.bool.sum (readUnaryEncoding.sum prependLiteralEncoding)
-
-/-- Read and prepend one literal. Parsing failure is an actual rejecting halt. -/
-def copyLiteral {k : Nat} (source varReg output scratch : Fin (k + 1)) :=
-  peekCase source (stop k false)
-    (readLiteralSign source varReg output scratch false)
-    (readLiteralSign source varReg output scratch true)
-
-def copyLiteralEncoding : Encoding ReadLiteralLabel :=
-  Encoding.unit.sum (Encoding.unit.sum (readLiteralSignEncoding.sum readLiteralSignEncoding))
-
-structure LiteralValid {k : Nat} (source varReg output scratch : Fin (k + 1)) : Prop where
-  sv : source ≠ varReg
-  so : source ≠ output
-  ss : source ≠ scratch
-  vo : varReg ≠ output
-  vs : varReg ≠ scratch
-  os : output ≠ scratch
-
-def literalFinish {k : Nat} (source varReg output : Fin (k + 1))
-    (r : Registers k) (l : Literal) (rest : Word) : Registers k :=
-  set (set (set r source rest) varReg (List.replicate l.var true)) output
-    (encodeLiteral l ++ r output)
-
-theorem readLiteralSign_success {k : Nat} (source varReg output scratch : Fin (k + 1))
-    (hv : LiteralValid source varReg output scratch) (r : Registers k)
-    (hs : r scratch = []) (sign : Bool) (n : Nat) (rest : Word)
-    (hi : r source = sign :: (writeNat n ++ rest)) :
-    Exec (readLiteralSign source varReg output scratch sign)
-      (readLiteralSign source varReg output scratch sign).start r
-      ((r varReg).length + 7 * n + 14)
-      (true, literalFinish source varReg output r ⟨n, sign⟩ rest) := by
-  let r₀ := set r source (writeNat n ++ rest)
-  let r₁ := set (set r₀ source rest) varReg (List.replicate n true)
-  have hp : Exec (pop source) false r 2 (true, r₀) := by
-    simpa [hi, r₀] using exec_pop source r
-  have hparse := exec_readUnary_encoded source varReg hv.sv n rest r₀ (by simp [r₀])
-  have hscratch : r₁ scratch = [] := by simp [r₁, r₀, Ne.symm hv.vs, Ne.symm hv.ss, hs]
-  have hemit := exec_prependLiteral varReg output scratch hv.vo hv.vs hv.os sign r₁ hscratch
-  have he := exec_seq (pop source)
-    (seq (readUnary source varReg) (prependLiteral varReg output scratch sign)) hp
-    (exec_seq (readUnary source varReg) (prependLiteral varReg output scratch sign) hparse hemit)
-  have hcost : 2 + ((r₀ varReg).length + 2 * n + 4 +
-      (5 * (r₁ varReg).length + 8)) = (r varReg).length + 7 * n + 14 := by
-    simp [r₀, r₁, Ne.symm hv.sv]
-    omega
-  rw [hcost] at he
-  simpa [readLiteralSign, seq, pop, literalFinish, r₁, r₀, Ne.symm hv.vo,
-    Ne.symm hv.so, set_overwrite] using he
-
-theorem copyLiteral_success {k : Nat} (source varReg output scratch : Fin (k + 1))
-    (hv : LiteralValid source varReg output scratch) (r : Registers k)
-    (hs : r scratch = []) (l : Literal) (rest : Word)
-    (hi : readLiteral (r source) = some (l, rest)) :
-    Exec (copyLiteral source varReg output scratch)
-      (copyLiteral source varReg output scratch).start r
-      ((r varReg).length + 7 * l.var + 15)
-      (true, literalFinish source varReg output r l rest) := by
-  have hi' := Complexity.SAT.readLiteral_eq_some hi
-  cases l with
-  | mk n sign =>
-    have hh := readLiteralSign_success source varReg output scratch hv r hs sign n rest hi'
-    cases sign with
-    | false =>
-      simpa [copyLiteral, peekCase, Nat.add_assoc] using
-        exec_peekCase_zero source (stop k false)
-          (readLiteralSign source varReg output scratch false)
-          (readLiteralSign source varReg output scratch true) hi' hh
-    | true =>
-      simpa [copyLiteral, peekCase, Nat.add_assoc] using
-        exec_peekCase_one source (stop k false)
-          (readLiteralSign source varReg output scratch false)
-          (readLiteralSign source varReg output scratch true) hi' hh
-
-
-theorem copyLiteral_failure {k : Nat} (source varReg output scratch : Fin (k + 1))
-    (hv : LiteralValid source varReg output scratch) (r : Registers k)
-    (hi : readLiteral (r source) = none) :
-    ∃ t out, t ≤ (r varReg).length + 2 * (r source).length + 7 ∧
-      Exec (copyLiteral source varReg output scratch)
-        (copyLiteral source varReg output scratch).start r t (false, out) := by
-  cases hr : r source with
-  | nil =>
-    refine ⟨2, r, by omega, ?_⟩
-    exact exec_peekCase_empty source (stop k false)
-      (readLiteralSign source varReg output scratch false)
-      (readLiteralSign source varReg output scratch true) hr (exec_stop k false r)
-  | cons sign rest =>
-    have hp : readNat rest = none := by
-      cases hh : readNat rest with
-      | none => rfl
-      | some value => cases value; simp [readLiteral, hr, hh] at hi
-    let r₀ := set r source rest
-    let result := set (set r₀ source []) varReg (List.replicate rest.length true)
-    have hparse : Exec (readUnary source varReg) (readUnary source varReg).start r₀
-        ((r₀ varReg).length + 2 * rest.length + 4) (false, result) :=
-      exec_readUnary_malformed source varReg hv.sv rest.length r₀
-        (by simpa only [r₀, StackMachine.set_same] using readNat_none_eq hp)
-    have hrest := exec_seq_failure (readUnary source varReg)
-      (prependLiteral varReg output scratch sign) hparse
-    have hpop : Exec (pop source) false r 2 (true, r₀) := by
-      simpa [r₀, hr] using exec_pop source r
-    have hbody := exec_seq (pop source)
-      (seq (readUnary source varReg) (prependLiteral varReg output scratch sign)) hpop hrest
-    have hbody' : Exec (readLiteralSign source varReg output scratch sign)
-        (readLiteralSign source varReg output scratch sign).start r
-        ((r varReg).length + 2 * rest.length + 6) (false, result) := by
-      have ht : 2 + ((r₀ varReg).length + 2 * rest.length + 4) =
-          (r varReg).length + 2 * rest.length + 6 := by
-        simp [r₀, Ne.symm hv.sv]
-        omega
-      rw [ht] at hbody
-      exact hbody
-    refine ⟨(r varReg).length + 2 * rest.length + 7, result, by simp <;> omega, ?_⟩
-    cases sign with
-    | false =>
-      simpa [copyLiteral, peekCase, Nat.add_assoc] using
-        exec_peekCase_zero source (stop k false)
-          (readLiteralSign source varReg output scratch false)
-          (readLiteralSign source varReg output scratch true) hr hbody'
-    | true =>
-      simpa [copyLiteral, peekCase, Nat.add_assoc] using
-        exec_peekCase_one source (stop k false)
-          (readLiteralSign source varReg output scratch false)
-          (readLiteralSign source varReg output scratch true) hr hbody'
-
-abbrev Reg := Fin 8
-def input : Reg := 0
-def fresh : Reg := 1
-def outer : Reg := 2
-def inner : Reg := 3
-def work : Reg := 4
-def scratch : Reg := 5
-def output : Reg := 6
-def count : Reg := 7
-
-abbrev ChainLiteralLabel := Sum PrependLiteralLabel
-  (Sum ReadLiteralLabel (Sum Bool (Sum PrependLiteralLabel (Sum (Fin 5) Bool))))
-
-/-- One original literal produces the implication clause
-`z_(i+1) ∨ literal ∨ ¬z_i`, then increments the output-clause count. -/
-def chainLiteral : Program 7 ChainLiteralLabel :=
-  seq (prependLiteral fresh output scratch false)
-    (seq (copyLiteral input work output scratch)
-      (seq (increment fresh)
-        (seq (prependLiteral fresh output scratch true)
-          (seq (prependHeader output 3) (increment count)))))
-
-def chainLiteralEncoding : Encoding ChainLiteralLabel :=
-  prependLiteralEncoding.sum (copyLiteralEncoding.sum (Encoding.bool.sum
-    (prependLiteralEncoding.sum ((Encoding.fin 4).sum Encoding.bool))))
-
-abbrev implicationClause := ChainThreeSAT.implicationClause
-
-def chainLiteralFinish (r : Registers 7) (l : Literal) (rest : Word) : Registers 7 :=
-  set (set (set (set (set r input rest) work (List.replicate l.var true))
-    fresh (true :: r fresh)) output
-    (encodeClause (implicationClause (r fresh).length l) ++ r output))
-    count (true :: r count)
-
-theorem chainLiteral_success (r : Registers 7) (hs : r scratch = [])
-    (l : Literal) (rest : Word) (hp : readLiteral (r input) = some (l, rest)) :
-    Exec chainLiteral chainLiteral.start r
-      ((r work).length + 7 * l.var + 10 * (r fresh).length + 45)
-      (true, chainLiteralFinish r l rest) := by
-  let r₀ := set r output (encodeLiteral ⟨(r fresh).length, false⟩ ++ r output)
-  let r₁ := literalFinish input work output r₀ l rest
-  let r₂ := set r₁ fresh (true :: r₁ fresh)
-  let r₃ := set r₂ output (encodeLiteral ⟨(r₂ fresh).length, true⟩ ++ r₂ output)
-  let r₄ := set r₃ output (writeNat 3 ++ r₃ output)
-  have h₀ := exec_prependLiteral fresh output scratch (by decide) (by decide)
-    (by decide) false r hs
-  have hs₀ : r₀ scratch = [] := by simpa [r₀, scratch, output] using hs
-  have hp₀ : readLiteral (r₀ input) = some (l, rest) := by simpa [r₀, input, output] using hp
-  have hv : LiteralValid input work output scratch := by constructor <;> decide
-  have h₁ := copyLiteral_success input work output scratch hv r₀ hs₀ l rest hp₀
-  have h₂ := exec_push fresh true r₁
-  have hs₂ : r₂ scratch = [] := by
-    simpa [r₂, r₁, r₀, literalFinish, scratch, input, work, output, fresh] using hs
-  have h₃ := exec_prependLiteral fresh output scratch (by decide) (by decide)
-    (by decide) true r₂ hs₂
-  have h₄ := exec_prependHeader output 3 r₃
-  have h₅ := exec_push count true r₄
-  have he := exec_seq (prependLiteral fresh output scratch false)
-    (seq (copyLiteral input work output scratch)
-      (seq (increment fresh) (seq (prependLiteral fresh output scratch true)
-        (seq (prependHeader output 3) (increment count))))) h₀
-    (exec_seq (copyLiteral input work output scratch)
-      (seq (increment fresh) (seq (prependLiteral fresh output scratch true)
-        (seq (prependHeader output 3) (increment count)))) h₁
-      (exec_seq (increment fresh)
-        (seq (prependLiteral fresh output scratch true)
-          (seq (prependHeader output 3) (increment count))) h₂
-        (exec_seq (prependLiteral fresh output scratch true)
-          (seq (prependHeader output 3) (increment count)) h₃
-          (exec_seq (prependHeader output 3) (increment count) h₄ h₅))))
-  have htime : 5 * (r fresh).length + 8 +
-      ((r₀ work).length + 7 * l.var + 15 +
-        (2 + (5 * (r₂ fresh).length + 8 + (3 + 2 + 2)))) =
-      (r work).length + 7 * l.var + 10 * (r fresh).length + 45 := by
-    simp [r₂, r₁, r₀, literalFinish, fresh, input, work, output, Nat.mul_add]
-    omega
-  rw [htime] at he
-  have hout : set r₄ count (true :: r₄ count) = chainLiteralFinish r l rest := by
-    funext a
-    by_cases hc : a = count
-    · subst a
-      simp [r₄, r₃, r₂, r₁, r₀, chainLiteralFinish, literalFinish, count, output,
-        fresh, input, work]
-    · by_cases ho : a = output
-      · subst a
-        simp [r₄, r₃, r₂, r₁, r₀, chainLiteralFinish, literalFinish, implicationClause, ChainThreeSAT.implicationClause,
-          encodeClause, writeList, writeValues, ThreeSAT.pos, ThreeSAT.neg,
-          output, count, fresh, input, work, List.append_assoc]
-      · by_cases hf : a = fresh
-        · subst a
-          simp [r₄, r₃, r₂, r₁, r₀, chainLiteralFinish, literalFinish,
-            fresh, count, output, input, work]
-        · by_cases hw : a = work
-          · subst a
-            simp [r₄, r₃, r₂, r₁, r₀, chainLiteralFinish, literalFinish,
-              work, fresh, count, output, input]
-          · by_cases hi : a = input
-            · subst a
-              simp [r₄, r₃, r₂, r₁, r₀, chainLiteralFinish, literalFinish,
-                input, work, fresh, count, output]
-            · simp [r₄, r₃, r₂, r₁, r₀, chainLiteralFinish, literalFinish,
-                StackMachine.set, hc, ho, hf, hw, hi]
-  rw [hout] at he
-  exact he
-
-
-theorem chainLiteral_failure (r : Registers 7)
-    (hs : r scratch = []) (hp : readLiteral (r input) = none) :
-    ∃ t out, t ≤ (r work).length + 2 * (r input).length + 5 * (r fresh).length + 15 ∧
-      Exec chainLiteral chainLiteral.start r t (false, out) := by
-  let r₀ := set r output (encodeLiteral ⟨(r fresh).length, false⟩ ++ r output)
-  have h₀ := exec_prependLiteral fresh output scratch (by decide) (by decide)
-    (by decide) false r hs
-  have hp₀ : readLiteral (r₀ input) = none := by simpa [r₀, input, output] using hp
-  have hv : LiteralValid input work output scratch := by constructor <;> decide
-  obtain ⟨t, out, ht, he⟩ := copyLiteral_failure input work output scratch hv r₀ hp₀
-  have hfailed := exec_seq_failure (copyLiteral input work output scratch)
-    (seq (increment fresh) (seq (prependLiteral fresh output scratch true)
-      (seq (prependHeader output 3) (increment count)))) he
-  have h := exec_seq (prependLiteral fresh output scratch false)
-    (seq (copyLiteral input work output scratch)
-      (seq (increment fresh) (seq (prependLiteral fresh output scratch true)
-        (seq (prependHeader output 3) (increment count))))) h₀ hfailed
-  refine ⟨5 * (r fresh).length + 8 + t, out, ?_, h⟩
-  simp only [r₀, StackMachine.set_other _ (by decide : work ≠ output),
-    StackMachine.set_other _ (by decide : input ≠ output)] at ht
-  omega
-
-@[simp] theorem chainFinish_input (r : Registers 7) (l : Literal) (rest : Word) :
-    chainLiteralFinish r l rest input = rest := by
-  simp [chainLiteralFinish, input, work, fresh, output, count]
-
-@[simp] theorem chainFinish_work (r : Registers 7) (l : Literal) (rest : Word) :
-    chainLiteralFinish r l rest work = List.replicate l.var true := by
-  simp [chainLiteralFinish, input, work, fresh, output, count]
-
-@[simp] theorem chainFinish_fresh (r : Registers 7) (l : Literal) (rest : Word) :
-    chainLiteralFinish r l rest fresh = true :: r fresh := by
-  simp [chainLiteralFinish, input, work, fresh, output, count]
-
-@[simp] theorem chainFinish_output (r : Registers 7) (l : Literal) (rest : Word) :
-    chainLiteralFinish r l rest output =
-      encodeClause (implicationClause (r fresh).length l) ++ r output := by
-  simp [chainLiteralFinish, input, work, fresh, output, count]
-
-@[simp] theorem chainFinish_count (r : Registers 7) (l : Literal) (rest : Word) :
-    chainLiteralFinish r l rest count = true :: r count := by
-  simp [chainLiteralFinish]
-
-@[simp] theorem chainFinish_inner (r : Registers 7) (l : Literal) (rest : Word) :
-    chainLiteralFinish r l rest inner = r inner := by
-  simp [chainLiteralFinish, inner, input, work, fresh, output, count]
-
-@[simp] theorem chainFinish_outer (r : Registers 7) (l : Literal) (rest : Word) :
-    chainLiteralFinish r l rest outer = r outer := by
-  simp [chainLiteralFinish, outer, input, work, fresh, output, count]
-
-@[simp] theorem chainFinish_scratch (r : Registers 7) (l : Literal) (rest : Word) :
-    chainLiteralFinish r l rest scratch = r scratch := by
-  simp [chainLiteralFinish, scratch, input, work, fresh, output, count]
-
-structure Bounded (bound : Nat) (r : Registers 7) : Prop where
-  input_le : (r input).length ≤ bound
-  work_le : (r work).length ≤ bound
-  scratch_eq : r scratch = []
-
-theorem Bounded.literal {bound : Nat} {r : Registers 7} (h : Bounded bound r)
-    (l : Literal) (rest : Word) (hp : readLiteral (r input) = some (l, rest)) :
-    Bounded bound (chainLiteralFinish r l rest) := by
-  have he := congrArg List.length (Complexity.SAT.readLiteral_eq_some hp)
-  simp only [List.length_append, SATBounds.encodeLiteral_length] at he
-  have hin := h.input_le
-  constructor
-  · simp only [chainFinish_input]; omega
-  · simp only [chainFinish_work, List.length_replicate]; omega
-  · simpa using h.scratch_eq
-
-theorem Bounded.set_inner {bound : Nat} {r : Registers 7} (h : Bounded bound r)
-    (xs : Word) : Bounded bound (set r inner xs) := by
-  constructor
-  · simpa [input, inner] using h.input_le
-  · simpa [work, inner] using h.work_le
-  · simpa [scratch, inner] using h.scratch_eq
-
-/-- High-level partial semantics for the exact finite loop body. -/
-def literalStep (r : Registers 7) : Option (Registers 7) := do
-  let (l, rest) ← readLiteral (r input)
-  pure (chainLiteralFinish r l rest)
-
-def literalsStep : Nat → Registers 7 → Option (Registers 7)
-  | 0, r => some r
-  | n + 1, r => do
-      let next ← literalStep (set r inner (List.replicate n true))
-      literalsStep n next
-
-def Realizes (expected : Option (Registers 7)) (b : Bool) (r : Registers 7) : Prop :=
-  match expected with
-  | none => b = false
-  | some q => b = true ∧ r = q
-
-theorem chainLiteral_runs (bound capacity : Nat) (r : Registers 7)
-    (hb : Bounded bound r) (hc : (r fresh).length ≤ capacity) :
-    ∃ t b out, t ≤ 8 * bound + 10 * capacity + 45 ∧
-      Exec chainLiteral chainLiteral.start r t (b, out) ∧
-      Realizes (literalStep r) b out := by
-  cases hp : readLiteral (r input) with
-  | none =>
-    obtain ⟨t, out, ht, he⟩ := chainLiteral_failure r hb.scratch_eq hp
-    refine ⟨t, false, out, ?_, he, ?_⟩
-    · have hwork := hb.work_le; have hin := hb.input_le
-      omega
-    · simp [Realizes, literalStep, hp]
-  | some pair =>
-    obtain ⟨l, rest⟩ := pair
-    have hlen := congrArg List.length (Complexity.SAT.readLiteral_eq_some hp)
-    simp only [List.length_append, SATBounds.encodeLiteral_length] at hlen
-    refine ⟨(r work).length + 7 * l.var + 10 * (r fresh).length + 45,
-      true, chainLiteralFinish r l rest, ?_, chainLiteral_success r hb.scratch_eq l rest hp, ?_⟩
-    · have hwork := hb.work_le; have hin := hb.input_le
-      omega
-    · simp [Realizes, literalStep, hp]
-
-theorem literals_runs (bound capacity n : Nat) (r : Registers 7)
-    (hb : Bounded bound r) (hr : r inner = List.replicate n true)
-    (hc : (r fresh).length + n ≤ capacity) :
-    ∃ t b out, t ≤ n * (8 * bound + 10 * capacity + 46) + 2 ∧
-      Exec (whileCounter inner chainLiteral) (.inl false) r t (b, out) ∧
-      Realizes (literalsStep n r) b out ∧
-      (b = true → Bounded bound out ∧ out inner = [] ∧
-        (out fresh).length = (r fresh).length + n ∧ out outer = r outer) := by
-  induction n generalizing r with
-  | zero =>
-    refine ⟨2, true, r, by simp, exec_whileCounter_done inner chainLiteral r (by simpa using hr), ?_, ?_⟩
-    · simp [Realizes, literalsStep]
-    · intro _; exact ⟨hb, by simpa using hr, by omega, rfl⟩
-  | succ n ih =>
-    let r₀ := set r inner (List.replicate n true)
-    have hb₀ := hb.set_inner (List.replicate n true)
-    have hf₀ : (r₀ fresh).length = (r fresh).length := by simp [r₀, fresh, inner]
-    have hi₀ : r₀ input = r input := by simp [r₀, input, inner]
-    have hcons : r inner = true :: List.replicate n true := by simpa [List.replicate_succ] using hr
-    obtain ⟨t, b, mid, ht, he, hspec⟩ := chainLiteral_runs bound capacity r₀ hb₀ (by omega)
-    cases hp : readLiteral (r input) with
-    | none =>
-      have hbf : b = false := by simpa [Realizes, literalStep, hi₀, hp] using hspec
-      subst b
-      refine ⟨t + 1, false, mid, ?_, exec_whileCounter_failure inner chainLiteral hcons he, ?_, by simp⟩
-      · have hm := Nat.mul_le_mul_right (8 * bound + 10 * capacity + 46) (Nat.le_succ n)
-        rw [Nat.succ_mul]
-        omega
-      · simp [Realizes, literalsStep, literalStep, hi₀, hp, r₀]
-    | some pair =>
-      obtain ⟨l, rest⟩ := pair
-      have hspec' : b = true ∧ mid = chainLiteralFinish r₀ l rest := by
-        simpa [Realizes, literalStep, hi₀, hp] using hspec
-      obtain ⟨rfl, rfl⟩ := hspec'
-      have hp₀ : readLiteral (r₀ input) = some (l, rest) := by simpa [hi₀] using hp
-      have hbm := hb₀.literal l rest hp₀
-      have hinner : chainLiteralFinish r₀ l rest inner = List.replicate n true := by simp [r₀]
-      have hfm : (chainLiteralFinish r₀ l rest fresh).length = (r fresh).length + 1 := by
-        simp [hf₀]
-      obtain ⟨s, b, out, hs, he', hspec', hout⟩ := ih (chainLiteralFinish r₀ l rest)
-        hbm hinner (by omega)
-      refine ⟨t + s + 1, b, out, ?_, exec_whileCounter_next inner chainLiteral hcons he he', ?_, ?_⟩
-      · rw [Nat.succ_mul]
-        omega
-      · simpa [Realizes, literalsStep, literalStep, hi₀, hp, r₀] using hspec'
-      · intro htrue
-        obtain ⟨hbo, hio, hfo, hoo⟩ := hout htrue
-        refine ⟨hbo, hio, by omega, ?_⟩
-        rw [chainFinish_outer] at hoo
-        simpa [r₀, outer, inner] using hoo
-
-
-abbrev UnitLabel := Sum PrependLiteralLabel (Sum (Fin 3) Bool)
-
-def emitUnit (sign : Bool) : Program 7 UnitLabel :=
-  seq (prependLiteral fresh output scratch sign)
-    (seq (prependHeader output 1) (increment count))
-
-def emitUnitEncoding : Encoding UnitLabel :=
-  prependLiteralEncoding.sum ((Encoding.fin 2).sum Encoding.bool)
-
-def unitFinish (r : Registers 7) (sign : Bool) : Registers 7 :=
-  set (set r output (encodeClause [⟨(r fresh).length, sign⟩] ++ r output))
-    count (true :: r count)
-
-theorem emitUnit_runs (sign : Bool) (r : Registers 7) (hs : r scratch = []) :
-    Exec (emitUnit sign) (emitUnit sign).start r (5 * (r fresh).length + 13)
-      (true, unitFinish r sign) := by
-  let r₀ := set r output (encodeLiteral ⟨(r fresh).length, sign⟩ ++ r output)
-  let r₁ := set r₀ output (writeNat 1 ++ r₀ output)
-  have h₀ := exec_prependLiteral fresh output scratch (by decide) (by decide) (by decide) sign r hs
-  have h₁ := exec_prependHeader output 1 r₀
-  have h₂ := exec_push count true r₁
-  have he := exec_seq (prependLiteral fresh output scratch sign)
-    (seq (prependHeader output 1) (increment count)) h₀
-    (exec_seq (prependHeader output 1) (increment count) h₁ h₂)
-  have ho : set r₁ count (true :: r₁ count) = unitFinish r sign := by
-    simp [unitFinish, r₁, r₀, encodeClause, writeList, writeValues, count, output,
-      set_overwrite, List.append_assoc]
-  rw [ho] at he
-  have ht : 5 * (r fresh).length + 8 + (1 + 2 + 2) =
-      5 * (r fresh).length + 13 := by omega
-  rw [ht] at he
-  exact he
-
-@[simp] theorem unitFinish_output (r : Registers 7) (sign : Bool) :
-    unitFinish r sign output = encodeClause [⟨(r fresh).length, sign⟩] ++ r output := by
-  simp [unitFinish, output, count]
-
-@[simp] theorem unitFinish_count (r : Registers 7) (sign : Bool) :
-    unitFinish r sign count = true :: r count := by simp [unitFinish]
-
-theorem unitFinish_frame (r : Registers 7) (sign : Bool) (j : Reg)
-    (ho : j ≠ output) (hc : j ≠ count) : unitFinish r sign j = r j := by
-  simp [unitFinish, ho, hc]
-
-@[simp] theorem unitFinish_input (r : Registers 7) (sign : Bool) :
-    unitFinish r sign input = r input := unitFinish_frame r sign input (by decide) (by decide)
-@[simp] theorem unitFinish_fresh (r : Registers 7) (sign : Bool) :
-    unitFinish r sign fresh = r fresh := unitFinish_frame r sign fresh (by decide) (by decide)
-@[simp] theorem unitFinish_outer (r : Registers 7) (sign : Bool) :
-    unitFinish r sign outer = r outer := unitFinish_frame r sign outer (by decide) (by decide)
-@[simp] theorem unitFinish_inner (r : Registers 7) (sign : Bool) :
-    unitFinish r sign inner = r inner := unitFinish_frame r sign inner (by decide) (by decide)
-@[simp] theorem unitFinish_work (r : Registers 7) (sign : Bool) :
-    unitFinish r sign work = r work := unitFinish_frame r sign work (by decide) (by decide)
-@[simp] theorem unitFinish_scratch (r : Registers 7) (sign : Bool) :
-    unitFinish r sign scratch = r scratch := unitFinish_frame r sign scratch (by decide) (by decide)
-
-theorem Bounded.unit {bound : Nat} {r : Registers 7} (h : Bounded bound r)
-    (sign : Bool) : Bounded bound (unitFinish r sign) := by
-  constructor
-  · simpa using h.input_le
-  · simpa using h.work_le
-  · simpa using h.scratch_eq
-
-theorem Bounded.unary {bound : Nat} {r : Registers 7} (h : Bounded bound r)
-    (n : Nat) (rest : Word) (hp : readNat (r input) = some (n, rest)) :
-    Bounded bound (set (set r input rest) inner (List.replicate n true)) := by
-  have he := congrArg List.length (Complexity.SAT.readNat_eq_some hp)
-  simp only [List.length_append, SATBounds.writeNat_length] at he
-  have hin := h.input_le
-  constructor
-  · simp only [StackMachine.set_other _ (by decide : input ≠ inner), StackMachine.set_same]
-    omega
-  · simpa [work, input, inner] using h.work_le
-  · simpa [scratch, input, inner] using h.scratch_eq
-
-theorem Bounded.increment_fresh {bound : Nat} {r : Registers 7} (h : Bounded bound r) :
-    Bounded bound (set r fresh (true :: r fresh)) := by
-  constructor
-  · simpa [input, fresh] using h.input_le
-  · simpa [work, fresh] using h.work_le
-  · simpa [scratch, fresh] using h.scratch_eq
-
-abbrev ClauseLabel := Sum (Sum Bool (Fin 4))
-  (Sum UnitLabel (Sum (Sum Bool ChainLiteralLabel) (Sum UnitLabel Bool)))
-
-def clause : Program 7 ClauseLabel :=
-  seq (readUnary input inner) (seq (emitUnit true)
-    (seq (whileCounter inner chainLiteral) (seq (emitUnit false) (increment fresh))))
-
-def clauseEncoding : Encoding ClauseLabel :=
-  readUnaryEncoding.sum (emitUnitEncoding.sum
-    ((Encoding.bool.sum chainLiteralEncoding).sum (emitUnitEncoding.sum Encoding.bool)))
-
-def clauseStep (r : Registers 7) : Option (Registers 7) := do
-  let (n, rest) ← readNat (r input)
-  let q := unitFinish (set (set r input rest) inner (List.replicate n true)) true
-  let out ← literalsStep n q
-  pure (set (unitFinish out false) fresh (true :: out fresh))
-
-def clauseBudget (bound capacity : Nat) :=
-  bound * (8 * bound + 10 * capacity + 46) + 3 * bound + 10 * capacity + 34
-
-theorem clause_runs (bound capacity : Nat) (r : Registers 7)
-    (hb : Bounded bound r) (hi : (r inner).length ≤ bound)
-    (hc : (r fresh).length + bound ≤ capacity) :
-    ∃ t b out, t ≤ clauseBudget bound capacity ∧
-      Exec clause clause.start r t (b, out) ∧ Realizes (clauseStep r) b out ∧
-      (b = true → Bounded bound out ∧ out inner = [] ∧
-        (out fresh).length ≤ (r fresh).length + bound + 1 ∧ out outer = r outer) := by
-  cases hp : readNat (r input) with
-  | none =>
-    let out := set (set r input []) inner (List.replicate (r input).length true)
-    have he : Exec (readUnary input inner) (readUnary input inner).start r
-        ((r inner).length + 2 * (r input).length + 4) (false, out) :=
-      exec_readUnary_malformed input inner (by decide) (r input).length r (readNat_none_eq hp)
-    have hf := exec_seq_failure (readUnary input inner)
-      (seq (emitUnit true) (seq (whileCounter inner chainLiteral)
-        (seq (emitUnit false) (increment fresh)))) he
-    refine ⟨_, false, out, ?_, hf, ?_, by simp⟩
-    · have hh := hb.input_le
-      unfold clauseBudget
-      omega
-    · simp [Realizes, clauseStep, hp]
-  | some pair =>
-    obtain ⟨n, rest⟩ := pair
-    have hlen := congrArg List.length (Complexity.SAT.readNat_eq_some hp)
-    simp only [List.length_append, SATBounds.writeNat_length] at hlen
-    have hn : n ≤ bound := by have h := hb.input_le; omega
-    let r₀ := set (set r input rest) inner (List.replicate n true)
-    let r₁ := unitFinish r₀ true
-    have hb₀ := hb.unary n rest hp
-    have hb₁ := hb₀.unit true
-    have hinner : r₁ inner = List.replicate n true := by simp [r₁, r₀]
-    have hfresh : r₁ fresh = r fresh := by
-      simp only [r₁, unitFinish_fresh, r₀,
-        StackMachine.set_other _ (by decide : fresh ≠ inner),
-        StackMachine.set_other _ (by decide : fresh ≠ input)]
-    have houter : r₁ outer = r outer := by
-      simp only [r₁, unitFinish_outer, r₀,
-        StackMachine.set_other _ (by decide : outer ≠ inner),
-        StackMachine.set_other _ (by decide : outer ≠ input)]
-    have hread := exec_readUnary_encoded input inner (by decide) n rest r
-      (Complexity.SAT.readNat_eq_some hp)
-    have hstart := emitUnit_runs true r₀ hb₀.scratch_eq
-    obtain ⟨t, b, mid, ht, he, hspec, hsuccess⟩ := literals_runs bound capacity n r₁ hb₁
-      hinner (by simpa [hfresh] using Nat.le_trans (Nat.add_le_add_left hn _) hc)
-    cases hex : literalsStep n r₁ with
-    | none =>
-      have hfalse : b = false := by simpa [Realizes, hex] using hspec
-      subst b
-      have hfailed := exec_seq_failure (whileCounter inner chainLiteral)
-        (seq (emitUnit false) (increment fresh)) he
-      have hfull := exec_seq (readUnary input inner)
-        (seq (emitUnit true) (seq (whileCounter inner chainLiteral)
-          (seq (emitUnit false) (increment fresh)))) hread
-        (exec_seq (emitUnit true) (seq (whileCounter inner chainLiteral)
-          (seq (emitUnit false) (increment fresh))) hstart hfailed)
-      refine ⟨_, false, mid, ?_, hfull, ?_, by simp⟩
-      · have hm := Nat.mul_le_mul_right (8 * bound + 10 * capacity + 46) hn
-        have hf : (r₀ fresh).length ≤ capacity := by
-          simp only [r₀, StackMachine.set_other _ (by decide : fresh ≠ inner),
-            StackMachine.set_other _ (by decide : fresh ≠ input)]
-          omega
-        unfold clauseBudget
-        omega
-      · simp only [clauseStep, hp]
-        change Realizes ((literalsStep n r₁).bind _) false mid
-        simp [hex, Realizes]
-    | some q =>
-      have hs : b = true ∧ mid = q := by simpa [Realizes, hex] using hspec
-      obtain ⟨rfl, rfl⟩ := hs
-      obtain ⟨hbm, him, hfm, hom⟩ := hsuccess rfl
-      have hfmcap : (mid fresh).length ≤ capacity := by rw [hfm, hfresh] <;> omega
-      let r₂ := unitFinish mid false
-      let out := set r₂ fresh (true :: mid fresh)
-      have hend := emitUnit_runs false mid hbm.scratch_eq
-      have hinc : Exec (increment fresh) (increment fresh).start r₂ 2 (true, out) := by
-        change Exec (push fresh true) false r₂ 2 (true, out)
-        simpa only [out, r₂, unitFinish_fresh] using exec_push fresh true r₂
-      have hfull := exec_seq (readUnary input inner)
-        (seq (emitUnit true) (seq (whileCounter inner chainLiteral)
-          (seq (emitUnit false) (increment fresh)))) hread
-        (exec_seq (emitUnit true) (seq (whileCounter inner chainLiteral)
-          (seq (emitUnit false) (increment fresh))) hstart
-          (exec_seq (whileCounter inner chainLiteral) (seq (emitUnit false) (increment fresh)) he
-            (exec_seq (emitUnit false) (increment fresh) hend hinc)))
-      refine ⟨_, true, out, ?_, hfull, ?_, ?_⟩
-      · have hm := Nat.mul_le_mul_right (8 * bound + 10 * capacity + 46) hn
-        have hf : (r₀ fresh).length ≤ capacity := by
-          simp only [r₀, StackMachine.set_other _ (by decide : fresh ≠ inner),
-            StackMachine.set_other _ (by decide : fresh ≠ input)]
-          omega
-        unfold clauseBudget
-        omega
-      · simp only [clauseStep, hp]
-        change Realizes ((literalsStep n r₁).bind _) true out
-        simp [hex, Realizes, out, r₂]
-      · intro _
-        have hbo := (hbm.unit false).increment_fresh
-        refine ⟨by simpa [out, r₂] using hbo, ?_, ?_, ?_⟩
-        · simpa only [out, StackMachine.set_other _ (by decide : inner ≠ fresh),
-            r₂, unitFinish_inner] using him
-        · simp only [out, StackMachine.set_same, List.length_cons]
-          rw [hfm, hfresh]
-          omega
-        · simpa only [out, StackMachine.set_other _ (by decide : outer ≠ fresh),
-            r₂, unitFinish_outer] using hom.trans houter
-
-
-def clausesStep : Nat → Registers 7 → Option (Registers 7)
-  | 0, r => some r
-  | n + 1, r => do
-      let next ← clauseStep (set r outer (List.replicate n true))
-      clausesStep n next
-
-theorem Bounded.set_outer {bound : Nat} {r : Registers 7} (h : Bounded bound r)
-    (xs : Word) : Bounded bound (set r outer xs) := by
-  constructor
-  · simpa [input, outer] using h.input_le
-  · simpa [work, outer] using h.work_le
-  · simpa [scratch, outer] using h.scratch_eq
-
-theorem clauses_runs (bound capacity n : Nat) (r : Registers 7)
-    (hb : Bounded bound r) (hr : r outer = List.replicate n true)
-    (hi : (r inner).length ≤ bound)
-    (hc : (r fresh).length + n * (bound + 1) + bound ≤ capacity) :
-    ∃ t b out, t ≤ n * (clauseBudget bound capacity + 1) + 2 ∧
-      Exec (whileCounter outer clause) (.inl false) r t (b, out) ∧
-      Realizes (clausesStep n r) b out ∧
-      (b = true → Bounded bound out ∧ out outer = [] ∧
-        (out fresh).length ≤ (r fresh).length + n * (bound + 1) ∧
-        (out inner).length ≤ bound) := by
-  induction n generalizing r with
-  | zero =>
-    refine ⟨2, true, r, by simp, exec_whileCounter_done outer clause r (by simpa using hr), ?_, ?_⟩
-    · simp [Realizes, clausesStep]
-    · intro _; exact ⟨hb, by simpa using hr, by omega, hi⟩
-  | succ n ih =>
-    let r₀ := set r outer (List.replicate n true)
-    have hb₀ := hb.set_outer (List.replicate n true)
-    have hf₀ : r₀ fresh = r fresh := by simp [r₀, fresh, outer]
-    have hi₀ : r₀ inner = r inner := by simp [r₀, inner, outer]
-    have hcons : r outer = true :: List.replicate n true := by simpa [List.replicate_succ] using hr
-    obtain ⟨t, b, mid, ht, he, hspec, hsuccess⟩ := clause_runs bound capacity r₀ hb₀
-      (by simpa [hi₀] using hi) (by simp only [hf₀]; omega)
-    cases hp : clauseStep r₀ with
-    | none =>
-      have hbf : b = false := by simpa [Realizes, hp] using hspec
-      subst b
-      refine ⟨t + 1, false, mid, ?_, exec_whileCounter_failure outer clause hcons he, ?_, by simp⟩
-      · rw [Nat.succ_mul] <;> omega
-      · change Realizes ((clauseStep r₀).bind (clausesStep n)) false mid
-        simp [Realizes, hp]
-    | some q =>
-      have hspec' : b = true ∧ mid = q := by simpa [Realizes, hp] using hspec
-      obtain ⟨rfl, rfl⟩ := hspec'
-      obtain ⟨hbm, him, hfm, hom⟩ := hsuccess rfl
-      have houter : mid outer = List.replicate n true := by simpa [r₀] using hom
-      have hroom : (mid fresh).length + n * (bound + 1) + bound ≤ capacity := by
-        rw [Nat.succ_mul] at hc
-        rw [hf₀] at hfm
-        omega
-      obtain ⟨s, b, out, hs, he', hspec', hout⟩ := ih mid hbm houter (by simp [him]) hroom
-      refine ⟨t + s + 1, b, out, ?_, exec_whileCounter_next outer clause hcons he he', ?_, ?_⟩
-      · rw [Nat.succ_mul] <;> omega
-      · change Realizes ((clauseStep r₀).bind (clausesStep n)) b out
-        simpa [Realizes, hp] using hspec'
-      · intro htrue
-        obtain ⟨hbo, hoo, hfo, hio⟩ := hout htrue
-        refine ⟨hbo, hoo, ?_, hio⟩
-        rw [Nat.succ_mul]
-        rw [hf₀] at hfm
-        omega
-
-def testEmpty (j : Reg) : Program 7 (Fin 3) where
-  start := 0
-  code q := if q = 0 then .peek j 1 2 2
-    else if q = 1 then .halt true else .halt false
-
-theorem exec_testEmpty (j : Reg) (r : Registers 7) :
-    Exec (testEmpty j) 0 r 2 ((r j).isEmpty, r) := by
-  cases hr : r j with
-  | nil =>
-    apply Exec.next (q' := 1) (r' := r)
-    · simp [StackProgram.step, testEmpty, hr, StackMachine.branch]
-    · exact .halt (by simp [StackProgram.step, testEmpty])
-  | cons b rest =>
-    apply Exec.next (q' := 2) (r' := r)
-    · cases b <;> simp [StackProgram.step, testEmpty, hr, StackMachine.branch]
-    · exact .halt (by simp [StackProgram.step, testEmpty])
-
-abbrev ParseCNFLabel := Sum (Sum Bool (Fin 4)) (Sum (Sum Bool ClauseLabel) (Fin 3))
-
-def parseCNF : Program 7 ParseCNFLabel :=
-  seq (readUnary input outer) (seq (whileCounter outer clause) (testEmpty input))
-
-def parseCNFEncoding : Encoding ParseCNFLabel :=
-  readUnaryEncoding.sum ((Encoding.bool.sum clauseEncoding).sum (Encoding.fin 2))
-
-def parseCNFStep (r : Registers 7) : Option (Registers 7) := do
-  let (n, rest) ← readNat (r input)
-  let out ← clausesStep n (set (set r input rest) outer (List.replicate n true))
-  if (out input).isEmpty then some out else none
-
-def parseBudget (bound capacity : Nat) :=
-  bound * (clauseBudget bound capacity + 1) + 3 * bound + 8
-
-theorem parseCNF_runs (bound capacity : Nat) (r : Registers 7)
-    (hb : Bounded bound r) (hi : (r inner).length ≤ bound) (ho : (r outer).length ≤ bound)
-    (hc : (r fresh).length + bound * (bound + 1) + bound ≤ capacity) :
-    ∃ t b out, t ≤ parseBudget bound capacity ∧
-      Exec parseCNF parseCNF.start r t (b, out) ∧ Realizes (parseCNFStep r) b out ∧
-      (b = true → Bounded bound out ∧ out input = []) := by
-  cases hp : readNat (r input) with
-  | none =>
-    let out := set (set r input []) outer (List.replicate (r input).length true)
-    have he : Exec (readUnary input outer) (readUnary input outer).start r
-        ((r outer).length + 2 * (r input).length + 4) (false, out) :=
-      exec_readUnary_malformed input outer (by decide) (r input).length r (readNat_none_eq hp)
-    have hf := exec_seq_failure (readUnary input outer)
-      (seq (whileCounter outer clause) (testEmpty input)) he
-    refine ⟨_, false, out, ?_, hf, ?_, by simp⟩
-    · have hh := hb.input_le
-      unfold parseBudget
-      omega
-    · simp [Realizes, parseCNFStep, hp]
-  | some pair =>
-    obtain ⟨n, rest⟩ := pair
-    have hlen := congrArg List.length (Complexity.SAT.readNat_eq_some hp)
-    simp only [List.length_append, SATBounds.writeNat_length] at hlen
-    have hn : n ≤ bound := by have h := hb.input_le; omega
-    let r₀ := set (set r input rest) outer (List.replicate n true)
-    have hb₀ : Bounded bound r₀ := by
-      constructor
-      · simp only [r₀, StackMachine.set_other _ (by decide : input ≠ outer), StackMachine.set_same]
-        have hh := hb.input_le; omega
-      · simpa [r₀, work, input, outer] using hb.work_le
-      · simpa [r₀, scratch, input, outer] using hb.scratch_eq
-    have hi₀ : (r₀ inner).length ≤ bound := by simpa [r₀, inner, input, outer] using hi
-    have hf₀ : r₀ fresh = r fresh := by simp [r₀, fresh, input, outer]
-    have hc₀ : (r₀ fresh).length + n * (bound + 1) + bound ≤ capacity := by
-      rw [hf₀]
-      have hm := Nat.mul_le_mul_right (bound + 1) hn
-      omega
-    have hread := exec_readUnary_encoded input outer (by decide) n rest r
-      (Complexity.SAT.readNat_eq_some hp)
-    obtain ⟨t, b, mid, ht, he, hspec, hsuccess⟩ := clauses_runs bound capacity n r₀ hb₀
-      (by simp [r₀]) hi₀ hc₀
-    cases hex : clausesStep n r₀ with
-    | none =>
-      have hfalse : b = false := by simpa [Realizes, hex] using hspec
-      subst b
-      have hfailed := exec_seq_failure (whileCounter outer clause) (testEmpty input) he
-      have hfull := exec_seq (readUnary input outer)
-        (seq (whileCounter outer clause) (testEmpty input)) hread hfailed
-      refine ⟨_, false, mid, ?_, hfull, ?_, by simp⟩
-      · have hm := Nat.mul_le_mul_right (clauseBudget bound capacity + 1) hn
-        unfold parseBudget
-        omega
-      · simp only [parseCNFStep, hp]
-        change Realizes ((clausesStep n r₀).bind _) false mid
-        simp [hex, Realizes]
-    | some q =>
-      have hs : b = true ∧ mid = q := by simpa [Realizes, hex] using hspec
-      obtain ⟨rfl, rfl⟩ := hs
-      obtain ⟨hbm, _, _, _⟩ := hsuccess rfl
-      have hend := exec_testEmpty input mid
-      have hfull := exec_seq (readUnary input outer)
-        (seq (whileCounter outer clause) (testEmpty input)) hread
-        (exec_seq (whileCounter outer clause) (testEmpty input) he hend)
-      refine ⟨_, (mid input).isEmpty, mid, ?_, hfull, ?_, ?_⟩
-      · have hm := Nat.mul_le_mul_right (clauseBudget bound capacity + 1) hn
-        unfold parseBudget
-        omega
-      · simp only [parseCNFStep, hp]
-        change Realizes ((clausesStep n r₀).bind _) (mid input).isEmpty mid
-        simp only [hex, Option.bind_some]
-        cases hh : (mid input).isEmpty <;> simp [Realizes]
-      · intro hh
-        exact ⟨hbm, List.isEmpty_iff.mp hh⟩
-
-
-/-- Send each terminal decision to an explicit finite continuation. -/
-def branchResult {k : Nat} {A B C : Type} (p : Program k A)
-    (yes : Program k B) (no : Program k C) : Program k (Sum A (Sum B C)) where
-  start := .inl p.start
-  code q := match q with
-    | .inl a => mapOp Sum.inl
-        (fun b => if b then .goto (.inr (.inl yes.start)) else .goto (.inr (.inr no.start))) (p.code a)
-    | .inr (.inl b) => mapOp (fun b => .inr (.inl b)) Op.halt (yes.code b)
-    | .inr (.inr c) => mapOp (fun c => .inr (.inr c)) Op.halt (no.code c)
-
-theorem branchResult_step {k : Nat} {A B C : Type} (p : Program k A)
-    (yes : Program k B) (no : Program k C) (q : A) (r : Registers k) :
-    StackProgram.step (branchResult p yes no) (.inl q) r =
-      match StackProgram.step p q r with
-      | .inl (b, out) => .inr ((if b then .inr (.inl yes.start) else .inr (.inr no.start)), out)
-      | .inr (next, out) => .inr (.inl next, out) := by
-  cases hp : p.code q with
-  | halt b => cases b <;> simp [StackProgram.step, branchResult, mapOp, hp]
-  | goto a => simp [StackProgram.step, branchResult, mapOp, hp]
-  | push j b a => simp [StackProgram.step, branchResult, mapOp, hp]
-  | pop j a b c => simp [StackProgram.step, branchResult, mapOp, hp, branch_map]
-  | peek j a b c => simp [StackProgram.step, branchResult, mapOp, hp, branch_map]
-
-theorem exec_branchResult_true {k : Nat} {A B C : Type} (p : Program k A)
-    (yes : Program k B) (no : Program k C) {q r t middle s result}
-    (he : Exec p q r t (true, middle)) (hy : Exec yes yes.start middle s result) :
-    Exec (branchResult p yes no) (.inl q) r (t + s) result := by
-  apply exec_link p (branchResult p yes no) Sum.inl he
-  · intro a r a' r' hh
-    rw [branchResult_step, hh]
-  · intro a r hh
-    have hr : r = middle := by
-      cases hp : p.code a <;> simp [StackProgram.step, hp] at hh
-      exact hh.2
-    subst r
-    apply Exec.next (q' := .inr (.inl yes.start)) (r' := middle)
-    · simp [branchResult_step, hh]
-    · exact exec_embed yes (branchResult p yes no) (fun b => .inr (.inl b))
-        (by intro b; rfl) hy
-
-theorem exec_branchResult_false {k : Nat} {A B C : Type} (p : Program k A)
-    (yes : Program k B) (no : Program k C) {q r t middle s result}
-    (he : Exec p q r t (false, middle)) (hn : Exec no no.start middle s result) :
-    Exec (branchResult p yes no) (.inl q) r (t + s) result := by
-  apply exec_link p (branchResult p yes no) Sum.inl he
-  · intro a r a' r' hh
-    rw [branchResult_step, hh]
-  · intro a r hh
-    have hr : r = middle := by
-      cases hp : p.code a <;> simp [StackProgram.step, hp] at hh
-      exact hh.2
-    subst r
-    apply Exec.next (q' := .inr (.inr no.start)) (r' := middle)
-    · simp [branchResult_step, hh]
-    · exact exec_embed no (branchResult p yes no) (fun c => .inr (.inr c))
-        (by intro c; rfl) hn
-
-abbrev SuccessLabel := Sum PrependNatLabel (Sum Bool (Sum (Fin 4) (Fin 6)))
-def finishSuccess : Program 7 SuccessLabel :=
-  seq (prependNat count output scratch) (copy output input scratch)
-def finishSuccessEncoding : Encoding SuccessLabel := prependNatEncoding.sum copyMapEncoding
-
-def successFinish (r : Registers 7) : Registers 7 :=
-  set (set r output (writeNat (r count).length ++ r output)) input
-    (writeNat (r count).length ++ r output)
-
-def successTime (r : Registers 7) :=
-  (r input).length + 10 * (r count).length + 5 * (r output).length + 17
-
-theorem finishSuccess_runs (r : Registers 7) (hs : r scratch = []) :
-    Exec finishSuccess finishSuccess.start r (successTime r) (true, successFinish r) := by
-  let r₀ := set r output (writeNat (r count).length ++ r output)
-  have h₀ := exec_prependNat count output scratch (by decide) (by decide) (by decide) r hs
-  have hs₀ : r₀ scratch = [] := by simpa [r₀, scratch, output] using hs
-  have h₁ := exec_copy output input scratch (by decide) (by decide) (by decide) r₀ hs₀
-  have he := exec_seq (prependNat count output scratch) (copy output input scratch) h₀ h₁
-  have ht : 5 * (r count).length + 6 +
-      ((r₀ input).length + 5 * (r₀ output).length + 6) = successTime r := by
-    simp [r₀, input, output, successTime, SATBounds.writeNat_length, Nat.mul_add]
-    omega
-  rw [ht] at he
-  exact he
-
-abbrev FailureLabel := Sum Bool (Fin 4)
-def finishFailure : Program 7 FailureLabel :=
-  seq (clear input) (prependWord input (encode [[]]))
-def finishFailureEncoding : Encoding FailureLabel := Encoding.bool.sum (Encoding.fin 3)
-
-theorem finishFailure_runs (r : Registers 7) :
-    Exec finishFailure finishFailure.start r ((r input).length + 6)
-      (true, set r input (encode [[]])) := by
-  have he := exec_seq (clear input) (prependWord input (encode [[]]))
-    (exec_clear input r) (exec_prependWord input (encode [[]]) (set r input []))
-  have ho : set (set r input []) input (encode [[]] ++ (set r input []) input) =
-      set r input (encode [[]]) := by simp [set_overwrite]
-  rw [ho] at he
-  have ht : (r input).length + 2 + ((encode [[]]).length + 1) =
-      (r input).length + 6 := by rfl
-  rw [ht] at he
-  exact he
-
-abbrev TransformLabel := Sum ParseCNFLabel (Sum SuccessLabel FailureLabel)
-def transform : Program 7 TransformLabel := branchResult parseCNF finishSuccess finishFailure
-def transformEncoding : Encoding TransformLabel :=
-  parseCNFEncoding.sum (finishSuccessEncoding.sum finishFailureEncoding)
-
-def transformedWord (r : Registers 7) : Word :=
-  match parseCNFStep r with
-  | none => encode [[]]
-  | some out => writeNat (out count).length ++ out output
-
-theorem exec_length_le {k : Nat} {L : Type} (p : Program k L) (e : Encoding L)
-    {q r t result} (he : Exec p q r t result) (bound : Nat)
-    (hb : ∀ j, (r j).length ≤ bound) : ∀ j, (result.2 j).length ≤ bound + t :=
-  StackMachine.run_length_le (compile p e) t ⟨e.encode q, r⟩ result
-    (compile_exec e he) bound hb
-
-def transformBudget (bound capacity : Nat) := 16 * parseBudget bound capacity + 15 * bound + 17
-
-theorem transform_runs (bound capacity : Nat) (r : Registers 7)
-    (hs : r scratch = []) (hb : ∀ j, (r j).length ≤ bound)
-    (hc : (r fresh).length + bound * (bound + 1) + bound ≤ capacity) :
-    ∃ t out, t ≤ transformBudget bound capacity ∧
-      Exec transform transform.start r t (true, out) ∧ out input = transformedWord r := by
-  have hbounded : Bounded bound r := ⟨hb input, hb work, hs⟩
-  obtain ⟨t, b, mid, ht, he, hspec, hsuccess⟩ := parseCNF_runs bound capacity r hbounded
-    (hb inner) (hb outer) hc
-  have hsize := exec_length_le parseCNF parseCNFEncoding he bound hb
-  cases hp : parseCNFStep r with
-  | none =>
-    have hfalse : b = false := by simpa [Realizes, hp] using hspec
-    subst b
-    have hfull := exec_branchResult_false parseCNF finishSuccess finishFailure he (finishFailure_runs mid)
-    refine ⟨t + ((mid input).length + 6), set mid input (encode [[]]), ?_, hfull, ?_⟩
-    · have hi := hsize input
-      change (mid input).length ≤ bound + t at hi
-      unfold transformBudget
-      omega
-    · simp [transformedWord, hp]
-  | some q =>
-    have hs : b = true ∧ mid = q := by simpa [Realizes, hp] using hspec
-    obtain ⟨rfl, rfl⟩ := hs
-    obtain ⟨hbm, him⟩ := hsuccess rfl
-    have hfull := exec_branchResult_true parseCNF finishSuccess finishFailure he
-      (finishSuccess_runs mid hbm.scratch_eq)
-    refine ⟨t + successTime mid, successFinish mid, ?_, hfull, ?_⟩
-    · have hn := hsize count
-      have ho := hsize output
-      change (mid count).length ≤ bound + t at hn
-      change (mid output).length ≤ bound + t at ho
-      simp only [successTime, him, List.length_nil, Nat.zero_add]
-      unfold transformBudget
-      omega
-    · simp [successFinish, transformedWord, hp]
-
-abbrev ReducerLabel := Sum (Sum Bool (Sum (Fin 4) (Fin 6))) TransformLabel
-
-def reducer : Program 7 ReducerLabel := seq (length input fresh scratch) transform
-
-def reducerEncoding : Encoding ReducerLabel := copyMapEncoding.sum transformEncoding
-
-def initialRegisters (word : Word) : Registers 7 := fun j => if j = input then word else []
-
-def preparedRegisters (word : Word) : Registers 7 :=
-  set (initialRegisters word) fresh (List.replicate word.length true)
-
-def reduceWord (word : Word) : Word := transformedWord (preparedRegisters word)
-
-def capacity (n : Nat) := n + n * (n + 1) + n
-
-def reducerBudget (n : Nat) := 5 * n + 6 + transformBudget n (capacity n)
-
-theorem reducer_runs (word : Word) :
-    ∃ t out, t ≤ reducerBudget word.length ∧
-      Exec reducer reducer.start (initialRegisters word) t (true, out) ∧
-      out input = reduceWord word := by
-  have hs : initialRegisters word scratch = [] := by simp [initialRegisters, scratch, input]
-  have hinit := exec_length input fresh scratch (by decide) (by decide) (by decide)
-    (initialRegisters word) hs
-  have ht : ((initialRegisters word) fresh).length + 5 * ((initialRegisters word) input).length + 6 =
-      5 * word.length + 6 := by simp [initialRegisters, fresh, input]
-  rw [ht] at hinit
-  have hinit' : Exec (length input fresh scratch) (length input fresh scratch).start
-      (initialRegisters word) (5 * word.length + 6) (true, preparedRegisters word) := by
-    change Exec (length input fresh scratch) (.inl false)
-      (initialRegisters word) (5 * word.length + 6) (true, preparedRegisters word)
-    simpa [preparedRegisters, initialRegisters, input] using hinit
-  have hs' : preparedRegisters word scratch = [] := by
-    simp [preparedRegisters, initialRegisters, scratch, fresh, input]
-  have hbound : ∀ j, (preparedRegisters word j).length ≤ word.length := by
-    intro j
-    by_cases hf : j = fresh
-    · subst j; simp [preparedRegisters]
-    · by_cases hi : j = input
-      · subst j; simp [preparedRegisters, initialRegisters, input, fresh]
-      · simp [preparedRegisters, initialRegisters, hf, hi]
-  have hcap : ((preparedRegisters word) fresh).length + word.length * (word.length + 1) + word.length ≤
-      capacity word.length := by simp [preparedRegisters, capacity]
-  obtain ⟨t, out, ht, he, ho⟩ := transform_runs word.length (capacity word.length)
-    (preparedRegisters word) hs' hbound hcap
-  refine ⟨5 * word.length + 6 + t, out, ?_, exec_seq (length input fresh scratch) transform hinit' he, ho⟩
-  unfold reducerBudget
-  omega
-
-
-theorem reducerBudget_polynomial (n : Nat) : reducerBudget n ≤ 4096 * (n + 1) ^ 4 := by
-  simp only [reducerBudget, transformBudget, parseBudget, clauseBudget, capacity,
-    Nat.pow_succ, Nat.pow_zero, Nat.mul_one, Nat.mul_add, Nat.add_mul, Nat.one_mul,
-    Nat.add_assoc, Nat.mul_assoc, Nat.mul_left_comm, Nat.mul_comm]
-  simp only [← Nat.mul_assoc, Nat.reduceMul]
-  omega
-
-def machine : StackMachine.Machine := compile reducer reducerEncoding
-
-theorem machine_runs (word : Word) :
-    ∃ out, StackMachine.runInput machine (4096 * (word.length + 1) ^ 4) word =
-      some (true, out) ∧ StackMachine.output out = reduceWord word := by
-  obtain ⟨t, out, ht, he, ho⟩ := reducer_runs word
-  have hr := compile_exec reducerEncoding he
-  have hbound := Nat.le_trans ht (reducerBudget_polynomial word.length)
-  have hm := StackMachine.run_mono machine hbound
-    ⟨reducerEncoding.encode reducer.start, initialRegisters word⟩ (true, out) hr
-  refine ⟨out, ?_, ?_⟩
-  · exact hm
-  · exact ho
-
-end Complexity.StackThreeSAT
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/Complexity/StackThreeSATSemantics.lean` (module `CobhamLean.Vendor.Complexity.StackThreeSATSemantics`). Core-only source: compatibility preamble. 17 proof-step rewrite(s). -/
-
-/-
-Copied from the Palomar entry PALOMAR-2026-10-02-000013
-(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
-file Complexity/StackThreeSATSemantics.lean), released under the Apache License 2.0;
-see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
-from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
--/
-
-
-section
--- Mathlib-compatibility preamble (generated; see the bundle header)
-attribute [-simp] Order.lt_add_one_iff
-attribute [-simp] List.ofFn_const
-/-! The checked stack parser's exact register semantics implements the proved
-implication-chain reduction, including rejection of malformed encoded inputs. -/
-
-@[expose] public section
-
-namespace Complexity.StackThreeSATSemantics
-
-open Complexity.SAT Complexity.ThreeSAT
-open Complexity.StackThreeSAT
-open Complexity.StackMachine (Registers set)
-
-theorem writeValues_append {α : Type} (enc : α → Word) (xs ys : List α) :
-    writeValues enc (xs ++ ys) = writeValues enc xs ++ writeValues enc ys := by
-  induction xs with
-  | nil => rfl
-  | cons x xs ih => simp [writeValues, ih, List.append_assoc]
-
-def implications (n : Nat) : Clause → CNF
-  | [] => []
-  | l :: rest => implications (n + 1) rest ++ [ChainThreeSAT.implicationClause n l]
-
-theorem chainEnd_eq (n : Nat) (c : Clause) :
-    ChainThreeSAT.chainEnd n c = [[neg (n + c.length)]] ++ implications n c := by
-  induction c generalizing n with
-  | nil => simp [ChainThreeSAT.chainEnd, implications]
-  | cons l c ih =>
-    simp [ChainThreeSAT.chainEnd, implications, ih, Nat.add_left_comm, Nat.add_comm]
-
-theorem literalsStep_failure (n : Nat) (r : Registers 7)
-    (hp : readMany readLiteral n (r input) = none) : literalsStep n r = none := by
-  induction n generalizing r with
-  | zero => simp [readMany] at hp
-  | succ n ih =>
-    cases hl : readLiteral (r input) with
-    | none => simp [literalsStep, literalStep, input, StackThreeSAT.inner, hl] at *
-    | some pair =>
-      obtain ⟨l, tail⟩ := pair
-      let r' := chainLiteralFinish (set r StackThreeSAT.inner (List.replicate n true)) l tail
-      have hin : r' input = tail := by simp [r']
-      have ht : readMany readLiteral n tail = none := by
-        cases hm : readMany readLiteral n tail with
-        | none => rfl
-        | some result => obtain ⟨c, rest⟩ := result; simp [readMany, hl, hm] at hp
-      have hi := ih r' (by simpa [hin] using ht)
-      simpa [literalsStep, literalStep, r', StackMachine.set_other _ (by decide : input ≠ StackThreeSAT.inner), hl] using hi
-
-theorem literalsStep_success (n : Nat) (r : Registers 7) (c : Clause) (rest : Word)
-    (hp : readMany readLiteral n (r input) = some (c, rest)) :
-    ∃ out, literalsStep n r = some out ∧ out input = rest ∧
-      (out fresh).length = (r fresh).length + c.length ∧
-      (out count).length = (r count).length + c.length ∧
-      out output = writeValues encodeClause (implications (r fresh).length c) ++ r output := by
-  induction n generalizing r c rest with
-  | zero =>
-    have hc : c = [] ∧ rest = r input := by
-      simpa [readMany, Prod.mk.injEq, eq_comm] using hp
-    obtain ⟨rfl, rfl⟩ := hc
-    exact ⟨r, rfl, rfl, by simp, by simp, by simp [implications, writeValues]⟩
-  | succ n ih =>
-    cases hl : readLiteral (r input) with
-    | none => simp [readMany, hl] at hp
-    | some pair =>
-      obtain ⟨l, tail⟩ := pair
-      cases hm : readMany readLiteral n tail with
-      | none => simp [readMany, hl, hm] at hp
-      | some result =>
-        obtain ⟨cs, final⟩ := result
-        have hc : c = l :: cs ∧ rest = final := by
-          simpa [readMany, hl, hm, Prod.mk.injEq, eq_comm] using hp
-        obtain ⟨rfl, rfl⟩ := hc
-        let r' := chainLiteralFinish (set r StackThreeSAT.inner (List.replicate n true)) l tail
-        have hin : r' input = tail := by simp [r']
-        obtain ⟨out, he, hi, hf, hk, ho⟩ := ih r' cs _ (by simpa [hin] using hm)
-        refine ⟨out, ?_, hi, ?_, ?_, ?_⟩
-        · simpa [literalsStep, literalStep, r', StackMachine.set_other _ (by decide : input ≠ StackThreeSAT.inner), hl] using he
-        · simp only [r', chainFinish_fresh, StackMachine.set_other _ (by decide : fresh ≠ StackThreeSAT.inner), List.length_cons] at hf
-          simp only [List.length_cons]
-          omega
-        · simp only [r', chainFinish_count, StackMachine.set_other _ (by decide : count ≠ StackThreeSAT.inner), List.length_cons] at hk
-          simp only [List.length_cons]
-          omega
-        · simp only [r', chainFinish_output, chainFinish_fresh,
-            StackMachine.set_other _ (by decide : fresh ≠ StackThreeSAT.inner),
-            StackMachine.set_other _ (by decide : output ≠ StackThreeSAT.inner), List.length_cons] at ho
-          simpa [implications, writeValues_append, writeValues, implicationClause, List.append_assoc] using ho
-
-theorem clauseStep_failure (r : Registers 7) (hp : readClause (r input) = none) :
-    clauseStep r = none := by
-  cases hn : readNat (r input) with
-  | none => simp [clauseStep, hn]
-  | some pair =>
-    obtain ⟨n, tail⟩ := pair
-    have hm : readMany readLiteral n tail = none := by simpa [readClause, readList, hn] using hp
-    let q := unitFinish (set (set r input tail) StackThreeSAT.inner (List.replicate n true)) true
-    have hq : q input = tail := by
-      simp only [q, unitFinish_input, StackMachine.set_other _ (by decide : input ≠ StackThreeSAT.inner), StackMachine.set_same]
-    have he := literalsStep_failure n q (by simpa [hq] using hm)
-    simp only [clauseStep, hn, Option.bind_eq_bind, Option.bind_some]
-    change (literalsStep n q).bind _ = none
-    rw [he]
+    · have := all_finRange_eq_all_range j w h.le (fun i => isBitSym (s.tape.right.getD i .blank))
+      rw [List.all_map] at this ⊢
+      rw [← this]
+      simp only [Function.comp_def, isBitForm_eval]
+    · simp only [oneHot, encode_right]
+      rw [Bool.eq_iff_iff]
+      simp only [decide_eq_true_eq]
+      exact ⟨fun h => symbolValue_injective M h, fun h => by rw [h]⟩
+  · rename_i h
+    have hl := Tape.bits_length_le s.tape.right
+    simp only [BForm.eval, Tape.output]
+    rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none (by omega)]
     rfl
 
-theorem clauseStep_success (r : Registers 7) (c : Clause) (rest : Word)
-    (hp : readClause (r input) = some (c, rest)) :
-    ∃ out, clauseStep r = some out ∧ out input = rest ∧
-      (out fresh).length = (r fresh).length + c.length + 1 ∧
-      (out count).length = (r count).length + c.length + 2 ∧
-      out output = writeValues encodeClause (ChainThreeSAT.chainClause (r fresh).length c) ++ r output := by
-  cases hn : readNat (r input) with
-  | none => simp [readClause, readList, hn] at hp
-  | some pair =>
-    obtain ⟨n, tail⟩ := pair
-    have hm : readMany readLiteral n tail = some (c, rest) := by simpa [readClause, readList, hn] using hp
-    let q := unitFinish (set (set r input tail) StackThreeSAT.inner (List.replicate n true)) true
-    have hq : q input = tail := by
-      simp only [q, unitFinish_input, StackMachine.set_other _ (by decide : input ≠ StackThreeSAT.inner), StackMachine.set_same]
-    obtain ⟨mid, he, hi, hf, hk, ho⟩ := literalsStep_success n q c rest (by simpa [hq] using hm)
-    let out := set (unitFinish mid false) fresh (true :: mid fresh)
-    have hqFresh : q fresh = r fresh := by
-      simp only [q, unitFinish_fresh, StackMachine.set_other _ (by decide : fresh ≠ StackThreeSAT.inner),
-        StackMachine.set_other _ (by decide : fresh ≠ input)]
-    have hqCount : q count = true :: r count := by
-      simp only [q, unitFinish_count, StackMachine.set_other _ (by decide : count ≠ StackThreeSAT.inner),
-        StackMachine.set_other _ (by decide : count ≠ input)]
-    have hqOutput : q output = encodeClause [pos (r fresh).length] ++ r output := by
-      simp only [q, unitFinish_output, StackMachine.set_other _ (by decide : fresh ≠ StackThreeSAT.inner),
-        StackMachine.set_other _ (by decide : fresh ≠ input), StackMachine.set_other _ (by decide : output ≠ StackThreeSAT.inner),
-        StackMachine.set_other _ (by decide : output ≠ input), pos]
-    refine ⟨out, ?_, ?_, ?_, ?_, ?_⟩
-    · simp only [clauseStep, hn, Option.bind_eq_bind, Option.bind_some]
-      change (literalsStep n q).bind _ = some out
-      rw [he]
-      rfl
-    · simpa only [out, StackMachine.set_other _ (by decide : input ≠ fresh), unitFinish_input] using hi
-    · simp only [out, StackMachine.set_same, List.length_cons]
-      rw [hf, hqFresh]
-    · simp only [out, StackMachine.set_other _ (by decide : count ≠ fresh), unitFinish_count, List.length_cons]
-      rw [hk, hqCount]
-      simp only [List.length_cons]
-      omega
-    · simp only [out, StackMachine.set_other _ (by decide : output ≠ fresh), unitFinish_output]
-      rw [ho, hf, hqFresh, hqOutput]
-      simp [ChainThreeSAT.chainClause, chainEnd_eq, writeValues_append, writeValues,
-        pos, neg, List.append_assoc]
+theorem lenForm_eval (w j : ℕ) (s : Status M) (hr : s.tape.right.length = w) :
+    (lenForm M w j).eval (oneHot (encode M w s)) = decide (j < (s.tape.output).length) := by
+  unfold lenForm
+  split
+  · rename_i h
+    rw [Bool.eq_iff_iff, decide_eq_true_eq, Tape.output, bits_length_lt_iff]
+    simp only [BForm.eval_bigAnd]
+    have := all_finRange_eq_all_range (j + 1) w h (fun i => isBitSym (s.tape.right.getD i .blank))
+    rw [List.all_map] at this
+    rw [← this]
+    simp only [List.all_map, Function.comp_def, isBitForm_eval]
+  · rename_i h
+    have hl := Tape.bits_length_le s.tape.right
+    have hn : ¬ j < (s.tape.output).length := by simp only [Tape.output]; omega
+    simp only [BForm.eval]
+    exact (decide_eq_false hn).symm
 
-theorem clausesStep_failure (n : Nat) (r : Registers 7)
-    (hp : readMany readClause n (r input) = none) : clausesStep n r = none := by
-  induction n generalizing r with
-  | zero => simp [readMany] at hp
-  | succ n ih =>
-    let r₀ := set r outer (List.replicate n true)
-    have hin : r₀ input = r input := by simp [r₀, input, outer]
-    cases hc : readClause (r input) with
-    | none =>
-      have he := clauseStep_failure r₀ (by simpa [hin] using hc)
-      simp only [clausesStep]
-      change (clauseStep r₀).bind _ = none
-      rw [he]
-      rfl
-    | some pair =>
-      obtain ⟨c, tail⟩ := pair
-      have ht : readMany readClause n tail = none := by
-        cases hm : readMany readClause n tail with
-        | none => rfl
-        | some result => obtain ⟨f, rest⟩ := result; simp [readMany, hc, hm] at hp
-      obtain ⟨mid, hm, hi, _, _, _⟩ := clauseStep_success r₀ c tail (by simpa [hin] using hc)
-      have hr := ih mid (by simpa [hi] using ht)
-      simp only [clausesStep]
-      change (clauseStep r₀).bind _ = none
-      rw [hm]
-      exact hr
-
-theorem clausesStep_success (n : Nat) (r : Registers 7) (f : CNF) (rest : Word)
-    (hp : readMany readClause n (r input) = some (f, rest)) :
-    ∃ out, clausesStep n r = some out ∧ out input = rest ∧
-      (out fresh).length = (r fresh).length + formulaSize f ∧
-      (out count).length = (r count).length + (formulaSize f + f.length) ∧
-      out output = writeValues encodeClause (ChainThreeSAT.chainCNF (r fresh).length f) ++ r output := by
-  induction n generalizing r f rest with
-  | zero =>
-    have hc : f = [] ∧ rest = r input := by
-      simpa [readMany, Prod.mk.injEq, eq_comm] using hp
-    obtain ⟨rfl, rfl⟩ := hc
-    exact ⟨r, rfl, rfl, by simp [formulaSize], by simp [formulaSize],
-      by simp [ChainThreeSAT.chainCNF, writeValues]⟩
-  | succ n ih =>
-    let r₀ := set r outer (List.replicate n true)
-    have hin : r₀ input = r input := by simp [r₀, input, outer]
-    have hfresh : r₀ fresh = r fresh := by simp [r₀, fresh, outer]
-    have hcount : r₀ count = r count := by simp [r₀, count, outer]
-    have hout : r₀ output = r output := by simp [r₀, output, outer]
-    cases hc : readClause (r input) with
-    | none => simp [readMany, hc] at hp
-    | some pair =>
-      obtain ⟨c, tail⟩ := pair
-      cases hm : readMany readClause n tail with
-      | none => simp [readMany, hc, hm] at hp
-      | some result =>
-        obtain ⟨fs, final⟩ := result
-        have heq : f = c :: fs ∧ rest = final := by
-          simpa [readMany, hc, hm, Prod.mk.injEq, eq_comm] using hp
-        obtain ⟨rfl, rfl⟩ := heq
-        obtain ⟨mid, hms, hmi, hmf, hmk, hmo⟩ := clauseStep_success r₀ c tail (by simpa [hin] using hc)
-        rw [hfresh] at hmf hmo
-        rw [hcount] at hmk
-        rw [hout] at hmo
-        obtain ⟨out, he, hi, hf, hk, ho⟩ := ih mid fs _ (by simpa [hmi] using hm)
-        refine ⟨out, ?_, hi, ?_, ?_, ?_⟩
-        · simp only [clausesStep]
-          change (clauseStep r₀).bind _ = some out
-          rw [hms]
-          exact he
-        · rw [hf, hmf]
-          simp [formulaSize, Nat.add_assoc]
-        · rw [hk, hmk]
-          simp only [formulaSize, List.length_cons]
-          omega
-        · rw [ho, hmf, hmo]
-          simp [ChainThreeSAT.chainCNF, writeValues_append, List.append_assoc]
-
-theorem parseCNFStep_failure (r : Registers 7) (hp : decode (r input) = none) :
-    parseCNFStep r = none := by
-  cases hn : readNat (r input) with
-  | none => simp [parseCNFStep, hn]
-  | some pair =>
-    obtain ⟨n, tail⟩ := pair
-    let r₀ := set (set r input tail) outer (List.replicate n true)
-    have hin : r₀ input = tail := by simp [r₀, input, outer]
-    cases hm : readMany readClause n tail with
-    | none =>
-      have he := clausesStep_failure n r₀ (by simpa [hin] using hm)
-      simp only [parseCNFStep, hn, Option.bind_eq_bind, Option.bind_some]
-      change (clausesStep n r₀).bind _ = none
-      rw [he]
-      rfl
-    | some result =>
-      obtain ⟨f, rest⟩ := result
-      obtain ⟨out, he, hi, _, _, _⟩ := clausesStep_success n r₀ f rest (by simpa [hin] using hm)
-      cases rest with
-      | nil => simp [decode, readCNF, readList, hn, hm] at hp
-      | cons b rest =>
-        simp only [parseCNFStep, hn, Option.bind_eq_bind, Option.bind_some]
-        change (clausesStep n r₀).bind _ = none
-        rw [he]
-        simp [hi]
-
-theorem parseCNFStep_success (r : Registers 7) (f : CNF) (hp : decode (r input) = some f) :
-    ∃ out, parseCNFStep r = some out ∧ out input = [] ∧
-      (out fresh).length = (r fresh).length + formulaSize f ∧
-      (out count).length = (r count).length + (formulaSize f + f.length) ∧
-      out output = writeValues encodeClause (ChainThreeSAT.chainCNF (r fresh).length f) ++ r output := by
-  cases hn : readNat (r input) with
-  | none => simp [decode, readCNF, readList, hn] at hp
-  | some pair =>
-    obtain ⟨n, tail⟩ := pair
-    let r₀ := set (set r input tail) outer (List.replicate n true)
-    have hin : r₀ input = tail := by simp [r₀, input, outer]
-    cases hm : readMany readClause n tail with
-    | none => simp [decode, readCNF, readList, hn, hm] at hp
-    | some result =>
-      obtain ⟨g, rest⟩ := result
-      cases rest with
-      | cons b rest => simp [decode, readCNF, readList, hn, hm] at hp
-      | nil =>
-        have hg : g = f := by simpa [decode, readCNF, readList, hn, hm] using hp
-        subst g
-        obtain ⟨out, he, hi, hf, hk, ho⟩ := clausesStep_success n r₀ f [] (by simpa [hin] using hm)
-        refine ⟨out, ?_, hi, ?_, ?_, ?_⟩
-        · simp only [parseCNFStep, hn, Option.bind_eq_bind, Option.bind_some]
-          change (clausesStep n r₀).bind _ = some out
-          rw [he]
-          simp [hi]
-        · simpa [r₀, fresh, input, outer] using hf
-        · simpa [r₀, count, input, outer] using hk
-        · have hr : r₀ fresh = r fresh := by simp [r₀, fresh, input, outer]
-          have ho₀ : r₀ output = r output := by simp [r₀, output, input, outer]
-          simpa [hr, ho₀] using ho
-
-theorem parseCNFStep_formatted (r : Registers 7) (f : CNF)
-    (hp : decode (r input) = some f) (hcount : r count = []) (houtput : r output = []) :
-    ∃ out, parseCNFStep r = some out ∧
-      writeNat (out count).length ++ out output = encode (ChainThreeSAT.chainCNF (r fresh).length f) := by
-  obtain ⟨out, he, _, _, hc, ho⟩ := parseCNFStep_success r f hp
-  refine ⟨out, he, ?_⟩
-  rw [hc, ho, hcount, houtput]
-  simp [encode, writeList, ChainThreeSAT.chainCNF_length]
-
-/-- Final formatting used by the runtime wrapper, including its malformed-input result. -/
-def formattedResult (r : Registers 7) : Word :=
-  match parseCNFStep r with
-  | none => encode [[]]
-  | some out => writeNat (out count).length ++ out output
-
-theorem formattedResult_eq_reduceWord (r : Registers 7)
-    (hfresh : (r fresh).length = (r input).length)
-    (hcount : r count = []) (houtput : r output = []) :
-    formattedResult r = ChainThreeSAT.reduceWord (r input) := by
-  cases hp : decode (r input) with
-  | none => simp [formattedResult, parseCNFStep_failure r hp, ChainThreeSAT.reduceWord, hp]
-  | some f =>
-    obtain ⟨out, he, ho⟩ := parseCNFStep_formatted r f hp hcount houtput
-    simp [formattedResult, he, ho, hfresh, ChainThreeSAT.reduceWord, hp]
-
-theorem formattedResult_correct (r : Registers 7)
-    (hfresh : (r fresh).length = (r input).length)
-    (hcount : r count = []) (houtput : r output = []) :
-    SAT (r input) ↔ SAT.ThreeSAT (formattedResult r) := by
-  rw [formattedResult_eq_reduceWord r hfresh hcount houtput]
-  exact ChainThreeSAT.reduceWord_correct (r input)
-
-theorem reduceWord_eq (word : Word) :
-    StackThreeSAT.reduceWord word = ChainThreeSAT.reduceWord word := by
-  have hin : preparedRegisters word input = word := by
-    simp [preparedRegisters, initialRegisters, input, fresh]
-  have hf : (preparedRegisters word fresh).length = (preparedRegisters word input).length := by
-    rw [hin]
-    simp [preparedRegisters]
-  have hc : preparedRegisters word count = [] := by
-    simp [preparedRegisters, initialRegisters, count, fresh, input]
-  have ho : preparedRegisters word output = [] := by
-    simp [preparedRegisters, initialRegisters, output, fresh, input]
-  change formattedResult (preparedRegisters word) = ChainThreeSAT.reduceWord word
-  simpa only [hin] using formattedResult_eq_reduceWord (preparedRegisters word) hf hc ho
-
-theorem reduceWord_correct (word : Word) :
-    SAT word ↔ SAT.ThreeSAT (StackThreeSAT.reduceWord word) := by
-  rw [reduceWord_eq]
-  exact ChainThreeSAT.reduceWord_correct word
-
-end Complexity.StackThreeSATSemantics
+end PNP.Machine.Circuit
 end
+
+/-! ## Source file `CobhamLean/Machine/Circuit/PPoly.lean` (module `CobhamLean.Machine.Circuit.PPoly`). -/
+
+section
+/-!
+# `PolyTime ⊆ P/poly` in the natural-proofs circuit model
+
+The tableau circuit `tableauMC M n T` (input row, then `T` step circuits) computes the
+windowed run `boundedRun M w T x` of width `w = n + 2 T + 1` on every input `x` of length
+`n` (`tableauMC_eval`). When the machine accepts within `T` steps, the output of the windowed
+run is the output of the machine (`output_boundedRun`). Reading one output bit (`outForm`)
+or one output-length bit (`lenForm`) gives the main results:
+
+* `polyTime_in_ppoly`: for `PolyTime f` there is `c` with, for every `n` and `j`, a circuit
+  `D : NaturalProofs.Circuit (Fin n)` of size `≤ n ^ c + c` computing
+  `x ↦ (f (List.ofFn x)).getD j false`; this is the shape of `NaturalProofs.GenInPPoly`;
+* `polyTime_length_in_ppoly`: the same for `x ↦ decide (j < (f (List.ofFn x)).length)`.
+-/
+
+namespace PNP.Machine.Circuit
+
+open NaturalProofs NaturalProofs.MCircuit Complexity Complexity.FiniteRows
+
+variable (M : Machine)
+
+/-- The tableau circuit on inputs of length `n` with `T` rows after the input row. -/
+noncomputable def tableauMC (n T : ℕ) : MCircuit (Fin n) (Slot (n + 2 * T + 1) × Value M) :=
+  (iterMC (stepMC M (n + 2 * T + 1) (by omega)) T).comp (formsMC (initForm M n (n + 2 * T + 1)))
+
+theorem tableauMC_eval (n T : ℕ) (x : Fin n → Bool) :
+    (tableauMC M n T).eval x =
+      oneHot (encode M (n + 2 * T + 1) (boundedRun M (n + 2 * T + 1) T (List.ofFn x))) := by
+  have hin : (formsMC (initForm M n (n + 2 * T + 1))).eval x =
+      oneHot (encode M (n + 2 * T + 1)
+        ((Status.running (initial M (List.ofFn x))).window (n + 2 * T + 1))) := by
+    rw [← initForm_eval]
+    funext p
+    exact formsMC_eval _ x p
+  funext p
+  rw [tableauMC, comp_eval, hin, iterMC_stepMC_eval]
+  · rfl
+  · simp
+  · simp
+
+theorem tableauMC_size_le (n T : ℕ) :
+    (tableauMC M n T).size ≤ (2 * (n + 2 * T + 1) + 1) * (M.states + 4) +
+      T * ((2 * (n + 2 * T + 1) + 1) * (M.states + 4) * treeBound (M.states + 3) 3) := by
+  have h1 := formsMC_size_le (initForm M n (n + 2 * T + 1)) 1 (initForm_size_le M n _)
+  have h2 := stepMC_size_le M (n + 2 * T + 1) (by omega)
+  simp only [Fintype.card_prod, Fintype.card_fin, mul_one] at h1
+  rw [tableauMC, comp_size, iterMC_size]
+  have := Nat.mul_le_mul_left T h2
+  omega
+
+/-- When `M` halts within `T` steps, the windowed run has the machine's output. -/
+theorem output_boundedRun {T time w : ℕ} {input : List Bool} {b : Bool} {tape : Tape}
+    (htime : time ≤ T) (hrun : runInput M time input = some (b, tape))
+    (hw : input.length + 2 * T ≤ w) :
+    (boundedRun M w T input).tape.output = tape.output := by
+  have h1 : evolve M time (.running (initial M input)) = .halted b tape :=
+    (evolve_running_halted_iff M time _ b tape).mpr hrun
+  have h2 : evolve M T (.running (initial M input)) = .halted b tape := by
+    obtain ⟨k, rfl⟩ := Nat.exists_eq_add_of_le htime
+    rw [evolve_add, h1, evolve_halted]
+  have h := evolveWindow_start_equivalent M w T (.running (initial M input))
+    (by simpa only [Status.tape, initial, Tape.size_ofInput] using hw)
+  rw [h2] at h
+  exact h.tape.output
+
+/-! ### Polynomial bounds -/
+
+theorem exists_pow_bound (A E : ℕ) : ∃ c, ∀ n, A * (n + 1) ^ E ≤ n ^ c + c := by
+  refine ⟨A * 2 ^ E + A + 2 * E, fun n => ?_⟩
+  rcases Nat.lt_or_ge n 2 with hn | hn
+  · have : (n + 1) ^ E ≤ 2 ^ E := Nat.pow_le_pow_left (by omega) E
+    have := Nat.mul_le_mul_left A this
+    omega
+  · have hA : A * 2 ^ E ≤ n ^ (A + E) :=
+      calc A * 2 ^ E ≤ 2 ^ A * 2 ^ E := Nat.mul_le_mul_right _ Nat.lt_two_pow_self.le
+        _ = 2 ^ (A + E) := (pow_add 2 A E).symm
+        _ ≤ n ^ (A + E) := Nat.pow_le_pow_left hn _
+    calc A * (n + 1) ^ E ≤ A * (2 * n) ^ E := Nat.mul_le_mul_left A (Nat.pow_le_pow_left (by omega) E)
+      _ = (A * 2 ^ E) * n ^ E := by rw [mul_pow]; ring
+      _ ≤ n ^ (A + E) * n ^ E := Nat.mul_le_mul_right _ hA
+      _ = n ^ (A + 2 * E) := by rw [← pow_add]; ring_nf
+      _ ≤ n ^ (A * 2 ^ E + A + 2 * E) := Nat.pow_le_pow_right (by omega) (by omega)
+      _ ≤ _ := Nat.le_add_right _ _
+
+/-- A circuit on the final row of size at most `2 w + 1`, composed with the tableau, has
+polynomial size. -/
+theorem exists_size_bound (a e : ℕ) : ∃ c, ∀ n, ∀ R : ℕ, R ≤ 2 * (n + 2 * powerBound a e n + 1) + 1 →
+    R + ((2 * (n + 2 * powerBound a e n + 1) + 1) * (M.states + 4) +
+      powerBound a e n * ((2 * (n + 2 * powerBound a e n + 1) + 1) * (M.states + 4) *
+        treeBound (M.states + 3) 3)) ≤ n ^ c + c := by
+  set K := M.states + 4
+  set S := treeBound (M.states + 3) 3
+  obtain ⟨c, hc⟩ := exists_pow_bound ((4 * a + 3) * (1 + K + a * K * S)) (2 * (e + 1))
+  refine ⟨c, fun n R hR => le_trans ?_ (hc n)⟩
+  set P := (n + 1) ^ (e + 1)
+  have hP1 : 1 ≤ P := Nat.one_le_pow _ _ (by omega)
+  have hnP : n + 1 ≤ P := by
+    calc n + 1 = (n + 1) ^ 1 := (pow_one _).symm
+      _ ≤ P := Nat.pow_le_pow_right (by omega) (by omega)
+  have hT : powerBound a e n ≤ a * P := by
+    rw [powerBound_eq]
+    exact Nat.mul_le_mul_left a (Nat.pow_le_pow_right (by omega) (by omega))
+  set T := powerBound a e n
+  set Q := 2 * (n + 2 * T + 1) + 1
+  have hQ : Q ≤ (4 * a + 3) * P := by
+    simp only [Q]
+    nlinarith
+  have hPP : (n + 1) ^ (2 * (e + 1)) = P * P := by rw [← pow_add]; ring_nf
+  rw [hPP]
+  calc R + (Q * K + T * (Q * K * S)) ≤ Q * (1 + K + T * K * S) := by nlinarith
+    _ ≤ ((4 * a + 3) * P) * (1 + K + (a * P) * K * S) := by gcongr
+    _ ≤ ((4 * a + 3) * P) * ((1 + K + a * K * S) * P) := by
+        gcongr
+        nlinarith [Nat.zero_le (a * K * S)]
+    _ = (4 * a + 3) * (1 + K + a * K * S) * (P * P) := by ring
+
+/-! ### Main results -/
+
+/-- **Polynomial-time maps are in `P/poly`**, bit by bit: for every output position `j`, the
+`j`-th output bit on inputs of length `n` has a circuit with at most `n ^ c + c` gates. -/
+theorem polyTime_in_ppoly {f : Word → Word} (hf : PolyTime f) :
+    ∃ c : ℕ, ∀ (n j : ℕ), ∃ D : Circuit (Fin n),
+      D.size ≤ n ^ c + c ∧ ∀ x, D.eval x = (f (List.ofFn x)).getD j false := by
+  obtain ⟨M, a, e, hM⟩ := hf
+  obtain ⟨c, hc⟩ := exists_size_bound M a e
+  refine ⟨c, fun n j => ?_⟩
+  have hcn := hc n
+  set T := powerBound a e n
+  set w := n + 2 * T + 1
+  refine ⟨((outForm M w j).toMC.comp (tableauMC M n T)).toCircuit (), ?_, fun x => ?_⟩
+  · rw [toCircuit_size, comp_size, BForm.toMC_size]
+    have : (tableauMC M n T).size ≤ (2 * w + 1) * (M.states + 4) +
+        T * ((2 * w + 1) * (M.states + 4) * treeBound (M.states + 3) 3) :=
+      tableauMC_size_le M n T
+    have := hcn _ (outForm_size_le M w j)
+    omega
+  · rw [toCircuit_eval, comp_eval, tableauMC_eval, BForm.toMC_eval,
+      outForm_eval M w j _ (boundedRun_lengths M w T _).2]
+    obtain ⟨time, tape, htime, hrun, hout⟩ := hM (List.ofFn x)
+    rw [List.length_ofFn] at htime
+    rw [output_boundedRun M htime hrun (by simp only [List.length_ofFn, w, T]; omega), hout]
+
+/-- **Output lengths of polynomial-time maps are in `P/poly`**: for every `j`, the bit
+`j < |f x|` on inputs of length `n` has a circuit with at most `n ^ c + c` gates. -/
+theorem polyTime_length_in_ppoly {f : Word → Word} (hf : PolyTime f) :
+    ∃ c : ℕ, ∀ (n j : ℕ), ∃ D : Circuit (Fin n),
+      D.size ≤ n ^ c + c ∧ ∀ x, D.eval x = decide (j < (f (List.ofFn x)).length) := by
+  obtain ⟨M, a, e, hM⟩ := hf
+  obtain ⟨c, hc⟩ := exists_size_bound M a e
+  refine ⟨c, fun n j => ?_⟩
+  have hcn := hc n
+  set T := powerBound a e n
+  set w := n + 2 * T + 1
+  refine ⟨((lenForm M w j).toMC.comp (tableauMC M n T)).toCircuit (), ?_, fun x => ?_⟩
+  · rw [toCircuit_size, comp_size, BForm.toMC_size]
+    have : (tableauMC M n T).size ≤ (2 * w + 1) * (M.states + 4) +
+        T * ((2 * w + 1) * (M.states + 4) * treeBound (M.states + 3) 3) :=
+      tableauMC_size_le M n T
+    have := hcn _ (lenForm_size_le M w j)
+    omega
+  · rw [toCircuit_eval, comp_eval, tableauMC_eval, BForm.toMC_eval,
+      lenForm_eval M w j _ (boundedRun_lengths M w T _).2]
+    obtain ⟨time, tape, htime, hrun, hout⟩ := hM (List.ofFn x)
+    rw [List.length_ofFn] at htime
+    rw [output_boundedRun M htime hrun (by simp only [List.length_ofFn, w, T]; omega), hout]
+
+end PNP.Machine.Circuit
+end
+
+/-! ## Source file `CobhamLean/Vendor/NaturalProofs/Prob.lean` (module `CobhamLean.Vendor.NaturalProofs.Prob`). -/
+
+/-
+SPDX-License-Identifier: CC0-1.0
+Dedicated to the public domain under CC0 1.0 Universal; see LICENSE.
+Copied from zzyzek/NaturalProof-Lean, commit 8c1df29730a2f34d3513b693a5bac5d33abe1520,
+file NaturalProofs/Prob.lean, released under CC0 1.0 Universal; see
+licenses/LICENSE-NaturalProof-Lean-CC0. Changes: import paths renamed from
+`NaturalProofs.*` to `CobhamLean.Vendor.NaturalProofs.*`.
+-/
+
+
+section
+@[expose] public section
+
+/-!
+# Probabilities over finite uniform spaces
+
+`prob p` is the probability that the predicate `p` holds at a uniformly random point of a finite
+type. The file proves the two averaging steps of a hybrid argument: a telescoping sum has a term
+at least its average (`telescope`), and an average is at most some term (`exists_abs_ge_avg`).
+They give the step from many independent samples to one (`multi_sample`): if a test tells `N`
+samples of `g` apart from `N` uniform samples with advantage `δ`, then fixing all but one sample
+tells one sample of `g` apart from one uniform sample with advantage at least `δ / N`.
+-/
+
+namespace NaturalProofs
+
+open Finset
+
+/-- `1` for `true`, `0` for `false`. -/
+def ind (b : Bool) : ℝ := if b then 1 else 0
+
+/-- The probability that `p` holds at a uniformly random point of `Ω`. -/
+noncomputable def prob {Ω : Type} [Fintype Ω] (p : Ω → Bool) : ℝ :=
+  (∑ ω, ind (p ω)) / Fintype.card Ω
+
+variable {Ω Ω' A B I X : Type} [Fintype Ω] [Fintype Ω'] [Fintype A] [Fintype B] [Fintype I]
+  [Fintype X]
+
+theorem prob_eq_card_filter (p : Ω → Bool) :
+    prob p = ((univ.filter (fun ω => p ω = true)).card : ℝ) / Fintype.card Ω := by
+  simp only [prob, ind]
+  rw [Finset.sum_boole]
+
+theorem prob_equiv (e : Ω ≃ Ω') (p : Ω' → Bool) : prob (fun ω => p (e ω)) = prob p := by
+  simp only [prob]
+  rw [Equiv.sum_comp e (fun ω' => ind (p ω')), Fintype.card_congr e]
+
+theorem prob_fst [Nonempty B] (p : A → Bool) : prob (fun ω : A × B => p ω.1) = prob p := by
+  have hB : (Fintype.card B : ℝ) ≠ 0 := by exact_mod_cast Fintype.card_ne_zero
+  simp only [prob, Fintype.sum_prod_type, Finset.sum_const, Finset.card_univ, nsmul_eq_mul,
+    Fintype.card_prod, Nat.cast_mul]
+  rw [← Finset.mul_sum]
+  field_simp
+
+theorem prob_snd [Nonempty A] (p : B → Bool) : prob (fun ω : A × B => p ω.2) = prob p := by
+  have hA : (Fintype.card A : ℝ) ≠ 0 := by exact_mod_cast Fintype.card_ne_zero
+  simp only [prob, Fintype.sum_prod_type, Fintype.card_prod, Nat.cast_mul]
+  rw [Finset.sum_const, Finset.card_univ, nsmul_eq_mul]
+  field_simp
+
+/-- Some step of a telescoping sum is at least the average step. -/
+theorem telescope (q : ℕ → ℝ) (N : ℕ) (hN : 0 < N) :
+    ∃ t < N, |q 0 - q N| / N ≤ |q t - q (t + 1)| := by
+  by_contra h
+  push Not at h
+  have hsum : q 0 - q N = ∑ t ∈ range N, (q t - q (t + 1)) := (Finset.sum_range_sub' q N).symm
+  have h1 : |q 0 - q N| ≤ ∑ t ∈ range N, |q t - q (t + 1)| :=
+    hsum ▸ Finset.abs_sum_le_sum_abs _ _
+  have h2 : ∑ t ∈ range N, |q t - q (t + 1)| < ∑ _t ∈ range N, |q 0 - q N| / N :=
+    Finset.sum_lt_sum_of_nonempty (Finset.nonempty_range_iff.mpr hN.ne')
+      (fun t ht => h t (Finset.mem_range.mp ht))
+  have hN' : (N : ℝ) ≠ 0 := by exact_mod_cast hN.ne'
+  rw [Finset.sum_const, Finset.card_range, nsmul_eq_mul, mul_div_cancel₀ _ hN'] at h2
+  linarith
+
+/-- Some term is at least the average in absolute value. -/
+theorem exists_abs_ge_avg [Nonempty Ω] (u : Ω → ℝ) :
+    ∃ ω, |∑ ω, u ω| / Fintype.card Ω ≤ |u ω| := by
+  by_contra h
+  push Not at h
+  have h1 : |∑ ω, u ω| ≤ ∑ ω, |u ω| := Finset.abs_sum_le_sum_abs _ _
+  have h2 : ∑ ω, |u ω| < ∑ _ω : Ω, |∑ ω, u ω| / Fintype.card Ω :=
+    Finset.sum_lt_sum_of_nonempty Finset.univ_nonempty (fun ω _ => h ω)
+  have hc : (Fintype.card Ω : ℝ) ≠ 0 := by exact_mod_cast Fintype.card_ne_zero
+  rw [Finset.sum_const, Finset.card_univ, nsmul_eq_mul, mul_div_cancel₀ _ hc] at h2
+  linarith
+
+/-- Resampling one coordinate of a uniformly random function keeps it uniform. -/
+theorem sum_resample [DecidableEq I] (e : I) (h : (I → X) → ℝ) :
+    ∑ ω : I → X, ∑ z : X, h (Function.update ω e z) = Fintype.card X * ∑ ω, h ω := by
+  set φ := Equiv.funSplitAt e X
+  have hupd : ∀ (x z : X) (r : {j // j ≠ e} → X),
+      Function.update (φ.symm (x, r)) e z = φ.symm (z, r) := by
+    intro x z r
+    funext j
+    by_cases hj : j = e
+    · subst hj
+      simp [φ, Equiv.funSplitAt, Equiv.piSplitAt]
+    · simp [φ, Equiv.funSplitAt, Equiv.piSplitAt, hj]
+  rw [← Equiv.sum_comp φ.symm (fun ω => ∑ z : X, h (Function.update ω e z)),
+    ← Equiv.sum_comp φ.symm h]
+  simp only [Fintype.sum_prod_type, hupd]
+  rw [Finset.sum_const, Finset.card_univ, nsmul_eq_mul, Finset.sum_comm]
+
+/-- From many samples to one (the hybrid argument). If a test `F` of `N = |I|` values tells
+`N` independent samples of `g` apart from `N` uniform values with advantage `δ`, then for some
+position `e` and some fixed values `c` at the other positions, the test with one free value at
+`e` tells one sample of `g` apart from one uniform value with advantage at least `δ / N`. -/
+theorem multi_sample [DecidableEq I] [Nonempty I] [Nonempty A] [Nonempty B] (g : A → B)
+    (F : (I → B) → Bool) :
+    ∃ (e : I) (c : I → B),
+      |prob (fun L : I → A => F (fun i => g (L i))) - prob F| / Fintype.card I ≤
+        |prob (fun u : A => F (Function.update c e (g u))) -
+          prob (fun y : B => F (Function.update c e y))| := by
+  set σ := Fintype.equivFin I
+  set N := Fintype.card I
+  let hyb : ℕ → (I → A × B) → I → B :=
+    fun t ω i => if (σ i : ℕ) < t then (ω i).2 else g (ω i).1
+  let q : ℕ → ℝ := fun t => prob (fun ω => F (hyb t ω))
+  let ψ := Equiv.arrowProdEquivProdArrow I (fun _ => A) (fun _ => B)
+  have hq0 : q 0 = prob (fun L : I → A => F (fun i => g (L i))) := by
+    have : (fun ω => F (hyb 0 ω)) =
+        fun ω => (fun p : (I → A) × (I → B) => F (fun i => g (p.1 i))) (ψ ω) := by
+      funext ω
+      simp [hyb, ψ]
+    simp only [q]
+    rw [this, prob_equiv ψ (fun p : (I → A) × (I → B) => F (fun i => g (p.1 i))),
+      prob_fst (fun L : I → A => F (fun i => g (L i)))]
+  have hqN : q N = prob F := by
+    have : (fun ω => F (hyb N ω)) =
+        fun ω => (fun p : (I → A) × (I → B) => F p.2) (ψ ω) := by
+      funext ω
+      simp only [hyb, ψ, Equiv.arrowProdEquivProdArrow_apply]
+      congr 1
+      funext i
+      simp [(σ i).isLt]
+    simp only [q]
+    rw [this, prob_equiv ψ (fun p : (I → A) × (I → B) => F p.2), prob_snd F]
+  obtain ⟨t, ht, hstep⟩ := telescope q N Fintype.card_pos
+  set e := σ.symm ⟨t, ht⟩
+  have hσe : (σ e : ℕ) = t := by simp [e]
+  let P1 : (I → B) → ℝ := fun c => prob (fun u : A => F (Function.update c e (g u)))
+  let P2 : (I → B) → ℝ := fun c => prob (fun y : B => F (Function.update c e y))
+  have hupd1 : ∀ ω (z : A × B), hyb t (Function.update ω e z) =
+      Function.update (hyb t ω) e (g z.1) := by
+    intro ω z
+    funext i
+    by_cases hi : i = e
+    · subst hi
+      simp [hyb, hσe]
+    · simp [hyb, Function.update_of_ne hi]
+  have hupd2 : ∀ ω (z : A × B), hyb (t + 1) (Function.update ω e z) =
+      Function.update (hyb t ω) e z.2 := by
+    intro ω z
+    funext i
+    by_cases hi : i = e
+    · subst hi
+      simp [hyb, hσe]
+    · have hne : (σ i : ℕ) ≠ t := by
+        intro h'
+        apply hi
+        apply σ.injective
+        exact Fin.ext (h'.trans hσe.symm)
+      have : ((σ i : ℕ) < t + 1) ↔ ((σ i : ℕ) < t) := by omega
+      simp [hyb, Function.update_of_ne hi, this]
+  have hA : (Fintype.card A : ℝ) ≠ 0 := by exact_mod_cast Fintype.card_ne_zero
+  have hB : (Fintype.card B : ℝ) ≠ 0 := by exact_mod_cast Fintype.card_ne_zero
+  have hinner : ∀ ω : I → A × B,
+      ∑ z : A × B, (ind (F (hyb t (Function.update ω e z))) -
+        ind (F (hyb (t + 1) (Function.update ω e z)))) =
+      Fintype.card A * Fintype.card B * (P1 (hyb t ω) - P2 (hyb t ω)) := by
+    intro ω
+    simp only [hupd1, hupd2, Fintype.sum_prod_type, Finset.sum_sub_distrib, P1, P2, prob]
+    simp only [Finset.sum_const, Finset.card_univ, nsmul_eq_mul]
+    rw [← Finset.mul_sum]
+    field_simp
+  have hdiff : q t - q (t + 1) =
+      (∑ ω : I → A × B, (P1 (hyb t ω) - P2 (hyb t ω))) / Fintype.card (I → A × B) := by
+    have hres := sum_resample e (fun ω : I → A × B =>
+      ind (F (hyb t ω)) - ind (F (hyb (t + 1) ω)))
+    simp only [hinner, Fintype.card_prod] at hres
+    rw [← Finset.mul_sum, Nat.cast_mul] at hres
+    have hsum : ∑ ω, (P1 (hyb t ω) - P2 (hyb t ω)) =
+        ∑ ω : I → A × B, (ind (F (hyb t ω)) - ind (F (hyb (t + 1) ω))) := by
+      have hAB : (Fintype.card A : ℝ) * Fintype.card B ≠ 0 := mul_ne_zero hA hB
+      exact mul_left_cancel₀ hAB hres
+    simp only [q, prob]
+    rw [hsum, Finset.sum_sub_distrib, sub_div]
+  obtain ⟨ω, hω⟩ := exists_abs_ge_avg (fun ω : I → A × B => P1 (hyb t ω) - P2 (hyb t ω))
+  refine ⟨e, hyb t ω, ?_⟩
+  have hc : (0 : ℝ) < Fintype.card (I → A × B) := by exact_mod_cast Fintype.card_pos
+  rw [hq0, hqN] at hstep
+  calc _ ≤ |q t - q (t + 1)| := hstep
+    _ = |∑ ω : I → A × B, (P1 (hyb t ω) - P2 (hyb t ω))| / Fintype.card (I → A × B) := by
+        rw [hdiff, abs_div, abs_of_pos hc]
+    _ ≤ _ := hω
+
+end NaturalProofs
+end
+end
+
+/-! ## Source file `CobhamLean/Vendor/NaturalProofs/GGM.lean` (module `CobhamLean.Vendor.NaturalProofs.GGM`). -/
+
+/-
+SPDX-License-Identifier: CC0-1.0
+Dedicated to the public domain under CC0 1.0 Universal; see LICENSE.
+Copied from zzyzek/NaturalProof-Lean, commit 8c1df29730a2f34d3513b693a5bac5d33abe1520,
+file NaturalProofs/GGM.lean, released under CC0 1.0 Universal; see
+licenses/LICENSE-NaturalProof-Lean-CC0. Changes: import paths renamed from
+`NaturalProofs.*` to `CobhamLean.Vendor.NaturalProofs.*`.
+-/
+
+
+section
+@[expose] public section
+
+/-!
+# The Goldreich–Goldwasser–Micali functions
+
+From a generator `G k : {0,1}^k → {0,1}^(2k)` and a seed `s`, the function `prf G k n s` of `n`
+variables walks down a binary tree of depth `n`: the root is labelled `s`, and the children of a
+node labelled `v` are labelled with the two halves of `G k v`. The value at `x` is the first bit
+of the label of the leaf reached by following the bits of `x`.
+
+The proof that these functions look random to circuits that read the whole truth table goes
+through the hybrids `hybF i`. Hybrid `i` labels the nodes at depth `i` independently at random
+and labels the deeper nodes by `G` as above. Hybrid `0` is `prf` on a random seed, and hybrid
+`n` is a uniformly random function. The step from hybrid `i` to hybrid `i + 1` replaces `2 ^ i`
+samples of `G` by uniform strings, and `multi_sample` reduces it to a single sample.
+`level_hybrid` combines these steps, and `distC` is the resulting circuit that tells one output
+of `G` apart from a uniform string.
+-/
+
+namespace NaturalProofs
+
+open MCircuit
+
+/-- Bit strings of length `k`. -/
+abbrev Bits (k : ℕ) := Fin k → Bool
+
+/-- The left (`b = false`) or right (`b = true`) half of a string of length `2k`. -/
+def half {k : ℕ} (b : Bool) (y : Fin (2 * k) → Bool) : Bits k :=
+  fun j => y ⟨(if b then k else 0) + j, by have := j.isLt; split <;> omega⟩
+
+/-- The first bit of a string (`false` for the empty string). -/
+def firstBit {k : ℕ} (v : Bits k) : Bool := if h : 0 < k then v ⟨0, h⟩ else false
+
+variable (G : (k : ℕ) → (Fin k → Bool) → Fin (2 * k) → Bool)
+
+/-- The label reached from a node labelled `v` by following the bits `bs`. -/
+def walk {k : ℕ} (v : Bits k) (bs : List Bool) : Bits k :=
+  bs.foldl (fun v b => half b (G k v)) v
+
+/-- The function of `n` variables with seed `s`. -/
+def prf (k n : ℕ) (s : Bits k) : BoolFn n := fun x => firstBit (walk G s (List.ofFn x))
+
+/-- The first `i` bits of `x` (padded with `false` past `n`). -/
+def pre {n : ℕ} (i : ℕ) (x : Fin n → Bool) : Fin i → Bool := fun j => (List.ofFn x).getD j false
+
+/-- Hybrid `i`: the nodes at depth `i` carry the labels `L`. -/
+def hybF {k n : ℕ} (i : ℕ) (L : (Fin i → Bool) → Bits k) : BoolFn n :=
+  fun x => firstBit (walk G (L (pre i x)) ((List.ofFn x).drop i))
+
+/-- Labels at depth `i + 1` from pairs of labels at depth `i`. -/
+def expand {k i : ℕ} (M : (Fin i → Bool) → Fin (2 * k) → Bool) : (Fin (i + 1) → Bool) → Bits k :=
+  fun q => half (q (Fin.last i)) (M (Fin.init q))
+
+/-! ### Hybrids -/
+
+theorem init_pre {n : ℕ} (i : ℕ) (x : Fin n → Bool) : Fin.init (pre (i + 1) x) = pre i x := by
+  funext j
+  simp [Fin.init, pre]
+
+theorem pre_last {n : ℕ} (i : ℕ) (x : Fin n → Bool) :
+    pre (i + 1) x (Fin.last i) = (List.ofFn x).getD i false := by
+  simp [pre]
+
+theorem expand_pre {k n : ℕ} (i : ℕ) (M : (Fin i → Bool) → Fin (2 * k) → Bool)
+    (x : Fin n → Bool) :
+    expand M (pre (i + 1) x) = half ((List.ofFn x).getD i false) (M (pre i x)) := by
+  simp [expand, init_pre, pre_last]
+
+theorem hybF_succ {k n : ℕ} (i : ℕ) (hi : i < n) (L : (Fin i → Bool) → Bits k) :
+    (hybF G i L : BoolFn n) = hybF G (i + 1) (expand (fun p => G k (L p))) := by
+  funext x
+  simp only [hybF, expand_pre]
+  have hlen : i < (List.ofFn x).length := by simpa using hi
+  rw [List.drop_eq_getElem_cons hlen, List.getD_eq_getElem _ _ hlen]
+  simp [walk]
+
+theorem expand_injective (k i : ℕ) :
+    Function.Injective (expand : ((Fin i → Bool) → Fin (2 * k) → Bool) → _ → Bits k) := by
+  intro M M' h
+  funext p j
+  by_cases hj : k ≤ (j : ℕ)
+  · have := congrFun (congrFun h (Fin.snoc p true)) ⟨j - k, by omega⟩
+    simp only [expand, Fin.init_snoc, Fin.snoc_last, half] at this
+    convert this using 2 <;> exact Fin.ext (by simp; omega)
+  · have := congrFun (congrFun h (Fin.snoc p false)) ⟨j, by omega⟩
+    simp only [expand, Fin.init_snoc, Fin.snoc_last, half] at this
+    convert this using 2 <;> exact Fin.ext (by simp)
+
+theorem expand_bijective (k i : ℕ) :
+    Function.Bijective (expand : ((Fin i → Bool) → Fin (2 * k) → Bool) → _ → Bits k) := by
+  rw [Fintype.bijective_iff_injective_and_card]
+  refine ⟨expand_injective k i, ?_⟩
+  simp only [Fintype.card_fun, Fintype.card_bool, Fintype.card_fin]
+  rw [← pow_mul, ← pow_mul, pow_succ]
+  ring_nf
+
+theorem hybF_zero {k n : ℕ} (L : (Fin 0 → Bool) → Bits k) (p : Fin 0 → Bool) :
+    (hybF G 0 L : BoolFn n) = prf G k n (L p) := by
+  funext x
+  simp only [hybF, prf, List.drop_zero]
+  congr 2
+  exact congrArg L (Subsingleton.elim _ _)
+
+theorem hybF_top {k n : ℕ} (L : (Fin n → Bool) → Bits k) :
+    (hybF G n L : BoolFn n) = fun x => firstBit (L x) := by
+  funext x
+  have hpre : pre n x = x := by
+    funext j
+    simp [pre]
+  simp [hybF, hpre, walk, List.drop_eq_nil_of_le (by simp : (List.ofFn x).length ≤ n)]
+
+/-- The hybrid argument over the levels of the tree. A test `T` of truth tables that tells the
+functions `prf G k n s` (random seed `s`) apart from random functions with advantage `δ` tells
+apart, for some depth `i < n` and some fixed labels, one output of `G k` from a uniform string
+with advantage at least `δ / (n 2 ^ i)`. -/
+theorem level_hybrid {k : ℕ} (hk : 0 < k) (n : ℕ) (hn : 0 < n) (T : BoolFn n → Bool) :
+    ∃ i < n, ∃ (e : Fin i → Bool) (c : (Fin i → Bool) → Fin (2 * k) → Bool),
+      |prob (fun s => T (prf G k n s)) - prob T| / (n * 2 ^ i) ≤
+        |prob (fun u : Bits k => T (hybF G (i + 1) (expand (Function.update c e (G k u))))) -
+          prob (fun y : Fin (2 * k) → Bool => T (hybF G (i + 1) (expand (Function.update c e y))))| := by
+  let Q : ℕ → ℝ := fun i => prob (fun L : (Fin i → Bool) → Bits k => T (hybF G i L))
+  have hQ0 : Q 0 = prob (fun s => T (prf G k n s)) := by
+    have key : (fun L : (Fin 0 → Bool) → Bits k => T (hybF G 0 L)) =
+        fun L => T (prf G k n (Equiv.funUnique (Fin 0 → Bool) (Bits k) L)) := by
+      funext L
+      rw [hybF_zero G L (fun j => j.elim0)]
+      congr 2
+    simp only [Q]
+    rw [key]
+    exact prob_equiv (Equiv.funUnique (Fin 0 → Bool) (Bits k)) (fun s => T (prf G k n s))
+  have hQn : Q n = prob T := by
+    obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
+    let φ := (Equiv.arrowCongr (Equiv.refl (Fin n → Bool))
+        (Fin.consEquiv (fun _ : Fin (k' + 1) => Bool)).symm).trans
+      (Equiv.arrowProdEquivProdArrow (Fin n → Bool) (fun _ => Bool) (fun _ => Fin k' → Bool))
+    have : (fun L : (Fin n → Bool) → Bits (k' + 1) => T (hybF G n L)) =
+        fun L => (fun p : BoolFn n × ((Fin n → Bool) → Fin k' → Bool) => T p.1) (φ L) := by
+      funext L
+      simp [hybF_top, φ, firstBit]
+    simp only [Q]
+    rw [this, prob_equiv φ (fun p : BoolFn n × ((Fin n → Bool) → Fin k' → Bool) => T p.1),
+      prob_fst T]
+  obtain ⟨i, hi, hstep⟩ := telescope Q n hn
+  let F : ((Fin i → Bool) → Fin (2 * k) → Bool) → Bool := fun M => T (hybF G (i + 1) (expand M))
+  have hQi : Q i = prob (fun L : (Fin i → Bool) → Bits k => F (fun p => G k (L p))) := by
+    simp only [Q, F, ← hybF_succ G i hi]
+  have hQi1 : Q (i + 1) = prob F := by
+    simp only [Q, F]
+    exact (prob_equiv (Equiv.ofBijective _ (expand_bijective k i))
+      (fun L : (Fin (i + 1) → Bool) → Bits k => T (hybF G (i + 1) L))).symm
+  obtain ⟨e, c, hms⟩ := multi_sample (G k) F
+  refine ⟨i, hi, e, c, ?_⟩
+  rw [hQ0, hQn, hQi, hQi1] at hstep
+  simp only [Fintype.card_fun, Fintype.card_bool, Fintype.card_fin, Nat.cast_pow,
+    Nat.cast_ofNat] at hms
+  have h2 : (0 : ℝ) < 2 ^ i := by positivity
+  calc _ = |prob (fun s => T (prf G k n s)) - prob T| / n / 2 ^ i := by rw [div_div]
+    _ ≤ |prob (fun L : (Fin i → Bool) → Bits k => F (fun p => G k (L p))) - prob F| / 2 ^ i :=
+        div_le_div_of_nonneg_right hstep h2.le
+    _ ≤ _ := hms
+
+/-! ### Circuits -/
+
+section Circuits
+
+variable {β : Type} (gc : (k : ℕ) → Fin (2 * k) → Circuit (Fin k))
+
+/-- A circuit for `G k` from circuits `gc k j` for its output bits. -/
+noncomputable def genC (k : ℕ) : MCircuit (Fin k) (Fin (2 * k)) :=
+  parAll (fun j => ofCircuit (gc k j))
+
+theorem genC_eval (hgc : ∀ k j x, (gc k j).eval x = G k x j) (k : ℕ) (x : Fin k → Bool) :
+    (genC gc k).eval x = G k x := by
+  funext j
+  simp [genC, parAll_eval, ofCircuit_eval, hgc]
+
+theorem genC_size (k B : ℕ) (hB : ∀ j, (gc k j).size ≤ B) : (genC gc k).size ≤ 2 * k * B := by
+  have := parAll_size_le (fun j => ofCircuit (gc k j)) B (fun j => hB j)
+  simpa [genC] using this
+
+/-- The value of a bit source: an input bit (`Sum.inl`) or a constant (`Sum.inr`). -/
+def bitval (x : β → Bool) (s : β ⊕ Bool) : Bool := Sum.elim x id s
+
+/-- `if s then y (k + j) else y j`, with four gates. -/
+def muxC (k : ℕ) (s : β ⊕ Bool) (j : Fin k) : MCircuit (β ⊕ (Fin k ⊕ Fin (2 * k))) Unit :=
+  let bw : Wire (β ⊕ (Fin k ⊕ Fin (2 * k))) :=
+    match s with
+    | .inl b => .input (.inl b)
+    | .inr c => .const c
+  let hi : Wire (β ⊕ (Fin k ⊕ Fin (2 * k))) := .input (.inr (.inr ⟨k + j, by omega⟩))
+  let lo : Wire (β ⊕ (Fin k ⊕ Fin (2 * k))) := .input (.inr (.inr ⟨j, by omega⟩))
+  ⟨[.not bw, .and bw hi, .and (.gate 0) lo, .or (.gate 1) (.gate 2)], fun _ => .gate 3⟩
+
+theorem muxC_eval (k : ℕ) (s : β ⊕ Bool) (j : Fin k) (z : β ⊕ (Fin k ⊕ Fin (2 * k)) → Bool) :
+    (muxC k s j).eval z () =
+      if bitval (fun b => z (.inl b)) s then z (.inr (.inr ⟨k + j, by omega⟩))
+      else z (.inr (.inr ⟨j, by omega⟩)) := by
+  cases s with
+  | inl b =>
+    cases h : z (.inl b) <;>
+      simp [muxC, MCircuit.eval, evalGates, Gate.eval, Wire.eval, bitval, h]
+  | inr c =>
+    cases c <;> simp [muxC, MCircuit.eval, evalGates, Gate.eval, Wire.eval, bitval]
+
+/-- One step down the tree: from a circuit for a label `v`, a circuit for `half b (G k v)`,
+where the bit `b` comes from the source `s`. -/
+noncomputable def stepC {k : ℕ} (s : β ⊕ Bool) (Cv : MCircuit β (Fin k)) : MCircuit β (Fin k) :=
+  ((Cv.extend ((genC gc k).mapIn Sum.inr)).extend (parAll (muxC k s))).mapOut Sum.inr
+
+theorem stepC_eval (hgc : ∀ k j x, (gc k j).eval x = G k x j) {k : ℕ} (s : β ⊕ Bool)
+    (Cv : MCircuit β (Fin k)) (x : β → Bool) :
+    (stepC gc s Cv).eval x = half (bitval x s) (G k (Cv.eval x)) := by
+  funext j
+  simp only [stepC, mapOut_eval, extend_eval, Sum.elim_inr, Sum.elim_inl, parAll_eval,
+    muxC_eval, mapIn_eval, Sum.elim_comp_inr, genC_eval G gc hgc, half]
+  rcases s with b | b
+  · cases h : x b <;> simp [bitval, h]
+  · cases b <;> simp [bitval]
+
+theorem stepC_size {k B : ℕ} (hB : ∀ j, (gc k j).size ≤ B) (s : β ⊕ Bool)
+    (Cv : MCircuit β (Fin k)) : (stepC gc s Cv).size ≤ Cv.size + (2 * k * B + 4 * k) := by
+  have h1 := genC_size gc k B hB
+  have h2 := parAll_size_le (muxC k s) 4 (fun j => le_refl _)
+  simp only [stepC, mapOut_size, extend_size, mapIn_size, Fintype.card_fin] at h2 ⊢
+  omega
+
+/-- A walk down the tree along the bit sources `ss`, from a circuit for the start label. -/
+noncomputable def walkC {k : ℕ} (Cv : MCircuit β (Fin k)) (ss : List (β ⊕ Bool)) :
+    MCircuit β (Fin k) :=
+  ss.foldl (fun C s => stepC gc s C) Cv
+
+theorem walkC_eval (hgc : ∀ k j x, (gc k j).eval x = G k x j) {k : ℕ} (Cv : MCircuit β (Fin k))
+    (ss : List (β ⊕ Bool)) (x : β → Bool) :
+    (walkC gc Cv ss).eval x = walk G (Cv.eval x) (ss.map (bitval x)) := by
+  induction ss generalizing Cv with
+  | nil => rfl
+  | cons s ss ih =>
+    simp only [walkC, List.foldl_cons] at ih ⊢
+    rw [ih, stepC_eval G gc hgc]
+    rfl
+
+theorem walkC_size {k B : ℕ} (hB : ∀ j, (gc k j).size ≤ B) (Cv : MCircuit β (Fin k))
+    (ss : List (β ⊕ Bool)) :
+    (walkC gc Cv ss).size ≤ Cv.size + ss.length * (2 * k * B + 4 * k) := by
+  induction ss generalizing Cv with
+  | nil => simp [walkC]
+  | cons s ss ih =>
+    simp only [walkC, List.foldl_cons, List.length_cons] at ih ⊢
+    have := ih (stepC gc s Cv)
+    have := stepC_size gc hB s Cv
+    nlinarith
+
+/-- A circuit for `prf G k n s`: the seed is wired in as constants. -/
+noncomputable def prfC {k : ℕ} (hk : 0 < k) (n : ℕ) (s : Bits k) : Circuit (Fin n) :=
+  ((walkC gc (wires (fun j => .const (s j))) ((List.finRange n).map Sum.inl)).mapOut
+    (fun _ : Unit => (⟨0, hk⟩ : Fin k))).toCircuit ()
+
+theorem prfC_eval (hgc : ∀ k j x, (gc k j).eval x = G k x j) {k : ℕ} (hk : 0 < k) (n : ℕ)
+    (s : Bits k) : (prfC gc hk n s).eval = prf G k n s := by
+  funext x
+  simp only [prfC, toCircuit_eval, mapOut_eval, walkC_eval G gc hgc, prf, firstBit, hk,
+    dite_true, List.map_map]
+  congr 2
+  rw [List.ofFn_eq_map]
+  rfl
+
+theorem prfC_size {k B : ℕ} (hB : ∀ j, (gc k j).size ≤ B) (hk : 0 < k) (n : ℕ) (s : Bits k) :
+    (prfC gc hk n s).size ≤ n * (2 * k * B + 4 * k) := by
+  have := walkC_size gc hB (wires (fun j => .const (s j))) ((List.finRange n).map Sum.inl)
+  simpa [prfC, toCircuit_size, mapOut_size, wires_size] using this
+
+/-- The start label for the leaf `x` in the distinguisher: half of the free input `y` if the
+depth-`i` ancestor of `x` is `e`, and a constant otherwise. -/
+noncomputable def startC {k n : ℕ} (i : ℕ) (e : Fin i → Bool)
+    (c : (Fin i → Bool) → Fin (2 * k) → Bool) (x : Fin n → Bool) :
+    MCircuit (Fin (2 * k)) (Fin k) :=
+  let b := (List.ofFn x).getD i false
+  if pre i x = e then
+    wires (fun j => .input ⟨(if b then k else 0) + j, by have := j.isLt; split <;> omega⟩)
+  else wires (fun j => .const (half b (c (pre i x)) j))
+
+theorem startC_eval {k n : ℕ} (i : ℕ) (e : Fin i → Bool) (c : (Fin i → Bool) → Fin (2 * k) → Bool)
+    (x : Fin n → Bool) (y : Fin (2 * k) → Bool) :
+    (startC i e c x).eval y =
+      half ((List.ofFn x).getD i false) (Function.update c e y (pre i x)) := by
+  funext j
+  by_cases h : pre i x = e
+  · simp [startC, h, wires_eval, Wire.eval, half]
+  · simp [startC, h, wires_eval, Wire.eval]
+
+/-- The circuit for leaf `x` of hybrid `i + 1` with labels `expand (update c e y)`. -/
+noncomputable def leafC {k n : ℕ} (hk : 0 < k) (i : ℕ) (e : Fin i → Bool)
+    (c : (Fin i → Bool) → Fin (2 * k) → Bool) (x : Fin n → Bool) : MCircuit (Fin (2 * k)) Unit :=
+  (walkC gc (startC i e c x) (((List.ofFn x).drop (i + 1)).map Sum.inr)).mapOut
+    (fun _ => (⟨0, hk⟩ : Fin k))
+
+theorem leafC_eval (hgc : ∀ k j x, (gc k j).eval x = G k x j) {k n : ℕ} (hk : 0 < k) (i : ℕ)
+    (e : Fin i → Bool) (c : (Fin i → Bool) → Fin (2 * k) → Bool) (x : Fin n → Bool)
+    (y : Fin (2 * k) → Bool) :
+    (leafC gc hk i e c x).eval y () = hybF G (i + 1) (expand (Function.update c e y)) x := by
+  simp only [leafC, mapOut_eval, walkC_eval G gc hgc, startC_eval, hybF, expand_pre,
+    List.map_map, firstBit, hk, dite_true]
+  congr 3
+  conv_rhs => rw [← List.map_id ((List.ofFn x).drop (i + 1))]
+  rfl
+
+/-- The distinguisher: the test `D` applied to the truth table of hybrid `i + 1` with labels
+`expand (update c e y)`, as a circuit of the free input `y`. -/
+noncomputable def distC {k n : ℕ} (hk : 0 < k) (i : ℕ) (e : Fin i → Bool)
+    (c : (Fin i → Bool) → Fin (2 * k) → Bool) (D : Circuit (Fin n → Bool)) :
+    Circuit (Fin (2 * k)) :=
+  ((ofCircuit D).comp (parAll (leafC gc hk i e c))).toCircuit ()
+
+theorem distC_eval (hgc : ∀ k j x, (gc k j).eval x = G k x j) {k n : ℕ} (hk : 0 < k) (i : ℕ)
+    (e : Fin i → Bool) (c : (Fin i → Bool) → Fin (2 * k) → Bool) (D : Circuit (Fin n → Bool))
+    (y : Fin (2 * k) → Bool) :
+    (distC gc hk i e c D).eval y = D.eval (hybF G (i + 1) (expand (Function.update c e y))) := by
+  simp only [distC, toCircuit_eval, comp_eval, ofCircuit_eval]
+  congr 1
+  funext x
+  rw [parAll_eval, leafC_eval G gc hgc]
+
+theorem distC_size {k n B : ℕ} (hB : ∀ j, (gc k j).size ≤ B) (hk : 0 < k) (i : ℕ)
+    (e : Fin i → Bool) (c : (Fin i → Bool) → Fin (2 * k) → Bool) (D : Circuit (Fin n → Bool)) :
+    (distC gc hk i e c D).size ≤ 2 ^ n * (n * (2 * k * B + 4 * k)) + D.size := by
+  have hleaf : ∀ x : Fin n → Bool, (leafC gc hk i e c x).size ≤ n * (2 * k * B + 4 * k) := by
+    intro x
+    have := walkC_size gc hB (startC i e c x) (((List.ofFn x).drop (i + 1)).map Sum.inr)
+    have h0 : (startC (k := k) i e c x).size = 0 := by
+      unfold startC
+      dsimp only
+      split <;> rfl
+    have hl : (((List.ofFn x).drop (i + 1)).map (Sum.inr : Bool → Fin (2 * k) ⊕ Bool)).length ≤ n := by
+      simp
+    simp only [leafC, mapOut_size, h0, zero_add] at this ⊢
+    exact this.trans (Nat.mul_le_mul_right _ hl)
+  have := parAll_size_le (leafC gc hk i e c) _ hleaf
+  simp only [Fintype.card_fun, Fintype.card_bool, Fintype.card_fin] at this
+  simp only [distC, toCircuit_size, comp_size, ofCircuit_size]
+  omega
+
+end Circuits
+
+end NaturalProofs
+end
+end
+
+/-! ## Source file `CobhamLean/Vendor/NaturalProofs/Main.lean` (module `CobhamLean.Vendor.NaturalProofs.Main`). -/
+
+/-
+SPDX-License-Identifier: CC0-1.0
+Dedicated to the public domain under CC0 1.0 Universal; see LICENSE.
+Copied from zzyzek/NaturalProof-Lean, commit 8c1df29730a2f34d3513b693a5bac5d33abe1520,
+file NaturalProofs/Main.lean, released under CC0 1.0 Universal; see
+licenses/LICENSE-NaturalProof-Lean-CC0. Changes: import paths renamed from
+`NaturalProofs.*` to `CobhamLean.Vendor.NaturalProofs.*`.
+-/
+
+
+section
+@[expose] public section
+
+/-!
+# The natural proofs barrier
+
+Theorem 4.1 of Razborov and Rudich: if a generator in `P/poly` has hardness `2 ^ (k ^ ε)`, then
+no `P/poly`-natural property is useful against `P/poly`.
+
+Proof. Let `C' ⊆ C` be constructive (circuits `D` of size `2 ^ (a n)`) and large (a fraction
+`2 ^ (-b n)`). Take `m` with `m ε ≥ 2`, a large seed length `k` at which `G` is hard, and the
+largest `n` with `n ^ m ≤ k`. The functions `prf G k n s` have circuits of size `n ^ (d + 1)`,
+so usefulness puts them outside `C`, and `D`
+rejects all of them while accepting a fraction `2 ^ (-b n)` of all functions. The hybrid argument
+(`level_hybrid`) turns `D` into the circuit `distC` of size at most `2 ^ (K n)` that tells one
+output of `G k` apart from a uniform string with advantage at least `2 ^ (-K n)`. The hardness
+of `G k` then gives `2 ^ (k ^ ε) ≤ 2 ^ (K n)`, while `k ^ ε ≥ n ^ 2 > K n`.
+-/
+
+namespace NaturalProofs
+
+open Finset
+
+/-- **The natural proofs barrier** (Razborov–Rudich 1997, Theorem 4.1). If there is a generator
+`G k : {0,1}^k → {0,1}^(2k)` in `P/poly` whose hardness is at least `2 ^ (k ^ ε)` for some
+`ε > 0` and infinitely many `k`, then no `P/poly`-natural property is useful against `P/poly`. -/
+theorem natural_proofs_barrier (G : (k : ℕ) → (Fin k → Bool) → Fin (2 * k) → Bool)
+    (hG : GenInPPoly G) (ε : ℝ) (hε : 0 < ε)
+    (hH : ∀ k₀ : ℕ, ∃ k ≥ k₀, HardnessAtLeast G k (2 ^ ((k : ℝ) ^ ε))) :
+    ¬ ∃ C : Property, IsNatural C ∧ UsefulAgainstPPoly C := by
+  rintro ⟨C, ⟨C', hsub, ⟨a, n₁, hcons⟩, ⟨b, n₂, hlarge⟩⟩, huse⟩
+  obtain ⟨cG, hgc⟩ := hG
+  choose gc hgcs hgce using hgc
+  -- Parameters: `m` with `m ε ≥ 2`, a hard seed length `k`, and `n` the largest number with
+  -- `n ^ m ≤ k`, so that `n ^ m ≤ k ≤ (2 n) ^ m`.
+  --
+  set m := ⌈2 / ε⌉₊ with hm_def
+  have hm2 : (2 : ℝ) ≤ m * ε := by
+    have := Nat.le_ceil (2 / ε)
+    rw [div_le_iff₀ hε] at this
+    linarith
+  have hm1 : 1 ≤ m := by
+    rcases Nat.eq_zero_or_pos m with h | h
+    · rw [h] at hm2
+      simp at hm2
+      linarith
+    · exact h
+  set d := 2 + m + m * cG with hd
+  obtain ⟨N, hN⟩ := huse (d + 1)
+  set K := a + d + b + 4 with hK
+  obtain ⟨D2, hD2⟩ : ∃ D2 : ℕ, 2 ^ d = D2 := ⟨_, rfl⟩
+  set L := n₁ + n₂ + N + (2 * cG + 6) + D2 + K + 1 with hL
+  obtain ⟨k, hkL, hH⟩ := hH (L ^ m)
+  set n := Nat.findGreatest (fun n => n ^ m ≤ k) k with hn_def
+  have hLk : L ≤ k := (Nat.le_self_pow (by omega) L).trans hkL
+  have hLn : L ≤ n := Nat.le_findGreatest hLk hkL
+  have hnm : n ^ m ≤ k := Nat.findGreatest_spec (P := fun n => n ^ m ≤ k) hLk hkL
+  have hkn : k ≤ (2 * n) ^ m := by
+    have h1 : k < (n + 1) ^ m := by
+      by_cases h : n + 1 ≤ k
+      · exact Nat.lt_of_not_le
+          (Nat.findGreatest_is_greatest (P := fun n => n ^ m ≤ k) (Nat.lt_succ_self n) h)
+      · have : n + 1 ≤ (n + 1) ^ m := Nat.le_self_pow (Nat.one_le_iff_ne_zero.mp hm1) _
+        omega
+    have h2 : (n + 1) ^ m ≤ (2 * n) ^ m := Nat.pow_le_pow_left (by omega) m
+    omega
+  have hnpos : 0 < n := by omega
+  have hk : 0 < k := by omega
+  set B := k ^ cG + cG with hB_def
+  have hB : ∀ j, (gc k j).size ≤ B := hgcs k
+  -- The functions `prf G k n s` have circuits of size `n ^ (d + 1)`.
+  --
+  have hQ : n * (2 * k * B + 4 * k) ≤ n ^ (d + 1) := by
+    set w := 2 * n with hw_def
+    have hw : 2 * cG + 6 ≤ w := by omega
+    have hP : 1 ≤ w ^ (m * cG) := Nat.one_le_pow _ _ (by omega)
+    have hB' : B ≤ w ^ (m * cG) + cG := by
+      rw [hB_def, pow_mul]
+      exact Nat.add_le_add_right (Nat.pow_le_pow_left hkn cG) _
+    have hnw : n ≤ w := by omega
+    have h2d : 2 ^ d ≤ n := by
+      rw [hD2]
+      omega
+    calc n * (2 * k * B + 4 * k) ≤ w * (2 * w ^ m * (w ^ (m * cG) + cG) + 4 * w ^ m) :=
+          Nat.mul_le_mul hnw (Nat.add_le_add
+            (Nat.mul_le_mul (Nat.mul_le_mul_left 2 hkn) hB') (Nat.mul_le_mul_left 4 hkn))
+      _ = w * w ^ m * (2 * w ^ (m * cG) + 2 * cG + 4) := by ring
+      _ ≤ w * w ^ m * (w ^ (m * cG) * (2 * cG + 6)) := by
+          gcongr
+          nlinarith
+      _ ≤ w * w ^ m * (w ^ (m * cG) * w) := by gcongr
+      _ = 2 ^ d * n ^ d := by
+          rw [hd, hw_def, mul_pow]
+          ring
+      _ ≤ n * n ^ d := Nat.mul_le_mul_right _ h2d
+      _ = n ^ (d + 1) := by ring
+  have hprf : ∀ s, prf G k n s ∉ C' n := by
+    intro s hs
+    have h1 := hN n (by omega) (prf G k n s) (hsub n hs) (prfC gc hk n s)
+      (prfC_eval G gc hgce hk n s)
+    have h2 := prfC_size gc hB hk n s
+    omega
+  -- The test `D` from constructivity.
+  --
+  obtain ⟨D, hDsize, hD⟩ := hcons n (by omega)
+  let T : BoolFn n → Bool := fun f => D.eval f
+  have hTprf : ∀ s, T (prf G k n s) = false := by
+    intro s
+    cases h : D.eval (prf G k n s)
+    · exact h
+    · exact absurd ((hD _).mp h) (hprf s)
+  have hT0 : prob (fun s => T (prf G k n s)) = 0 := by
+    simp [prob, hTprf, ind]
+  have hT1 : (1 : ℝ) / 2 ^ (b * n) ≤ prob T := by
+    classical
+    rw [prob_eq_card_filter]
+    have hfilt : univ.filter (fun f => T f = true) = univ.filter (fun f => f ∈ C' n) := by
+      ext f
+      simp [T, hD f]
+    rw [hfilt]
+    have hl := hlarge n (by omega)
+    have hcard : Fintype.card (BoolFn n) = 2 ^ (2 ^ n) := by simp
+    rw [hcard, div_le_div_iff₀ (by positivity) (by positivity), one_mul]
+    have : 2 ^ (2 ^ n) ≤ (univ.filter (fun f : BoolFn n => f ∈ C' n)).card * 2 ^ (b * n) := by
+      convert hl
+    exact_mod_cast this
+  -- The hybrid argument.
+  --
+  obtain ⟨i, hi, e, c, hlev⟩ := level_hybrid G hk n hnpos T
+  set Dc := distC gc hk i e c D
+  have hu : prob (fun u : Bits k => T (hybF G (i + 1) (expand (Function.update c e (G k u))))) =
+      prob (fun u : Fin k → Bool => Dc.eval (G k u)) := by
+    congr 1
+    funext u
+    rw [distC_eval G gc hgce]
+  have hy : prob (fun y : Fin (2 * k) → Bool => T (hybF G (i + 1) (expand (Function.update c e y)))) =
+      prob (fun y : Fin (2 * k) → Bool => Dc.eval y) := by
+    congr 1
+    funext y
+    rw [distC_eval G gc hgce]
+  rw [hu, hy, hT0, zero_sub, abs_neg, abs_of_nonneg (by simp only [prob, ind]; positivity)]
+    at hlev
+  -- Size of the distinguisher.
+  --
+  have hsize : Dc.size ≤ 2 ^ (K * n) := by
+    have h0 := distC_size gc hB hk i e c D
+    have x1 : n + n * (d + 1) ≤ (a + d + 2) * n :=
+      calc n + n * (d + 1) = (d + 2) * n := by ring
+        _ ≤ (a + d + 2) * n := Nat.mul_le_mul_right n (by omega)
+    have x2 : a * n ≤ (a + d + 2) * n := Nat.mul_le_mul_right n (by omega)
+    have x3 : (a + d + 2) * n + 1 ≤ K * n :=
+      calc (a + d + 2) * n + 1 ≤ (a + d + 2) * n + n := by omega
+        _ = (a + d + 3) * n := by ring
+        _ ≤ K * n := Nat.mul_le_mul_right n (by omega)
+    have e1 : 2 ^ n * n ^ (d + 1) ≤ 2 ^ ((a + d + 2) * n) :=
+      calc 2 ^ n * n ^ (d + 1) ≤ 2 ^ n * (2 ^ n) ^ (d + 1) :=
+            Nat.mul_le_mul_left _ (Nat.pow_le_pow_left Nat.lt_two_pow_self.le (d + 1))
+        _ = 2 ^ (n + n * (d + 1)) := by rw [← pow_mul, ← pow_add]
+        _ ≤ 2 ^ ((a + d + 2) * n) := Nat.pow_le_pow_right (by norm_num) x1
+    have e2 : 2 ^ (a * n) ≤ 2 ^ ((a + d + 2) * n) := Nat.pow_le_pow_right (by norm_num) x2
+    have e3 : 2 ^ ((a + d + 2) * n) * 2 ≤ 2 ^ (K * n) := by
+      rw [← pow_succ]
+      exact Nat.pow_le_pow_right (by norm_num) x3
+    have e4 : 2 ^ n * (n * (2 * k * B + 4 * k)) ≤ 2 ^ n * n ^ (d + 1) :=
+      Nat.mul_le_mul_left _ hQ
+    calc Dc.size ≤ 2 ^ n * (n * (2 * k * B + 4 * k)) + D.size := h0
+      _ ≤ 2 ^ n * n ^ (d + 1) + 2 ^ (a * n) := Nat.add_le_add e4 hDsize
+      _ ≤ 2 ^ ((a + d + 2) * n) + 2 ^ ((a + d + 2) * n) := Nat.add_le_add e1 e2
+      _ = 2 ^ ((a + d + 2) * n) * 2 := by ring
+      _ ≤ 2 ^ (K * n) := e3
+  -- Advantage of the distinguisher.
+  --
+  have hadv : (1 : ℝ) / 2 ^ (K * n) ≤
+      |prob (fun u : Fin k → Bool => Dc.eval (G k u)) - prob (fun y => Dc.eval y)| := by
+    have hden : (n : ℝ) * 2 ^ i ≤ 2 ^ (2 * n) := by
+      have h1 : (n : ℝ) ≤ 2 ^ n := by exact_mod_cast Nat.lt_two_pow_self.le
+      have h2 : (2 : ℝ) ^ i ≤ 2 ^ n := pow_le_pow_right₀ (by norm_num) hi.le
+      calc (n : ℝ) * 2 ^ i ≤ 2 ^ n * 2 ^ n := by gcongr
+        _ = 2 ^ (2 * n) := by ring
+    have hpos : (0 : ℝ) < n * 2 ^ i := by positivity
+    have hTb : 1 ≤ prob T * 2 ^ (b * n) := by
+      rw [div_le_iff₀ (by positivity)] at hT1
+      exact hT1
+    calc (1 : ℝ) / 2 ^ (K * n) ≤ 1 / (2 ^ (b * n) * 2 ^ (2 * n)) := by
+          apply one_div_le_one_div_of_le (by positivity)
+          rw [← pow_add]
+          have hbK : b * n + 2 * n ≤ K * n :=
+            calc b * n + 2 * n = (b + 2) * n := by ring
+              _ ≤ K * n := Nat.mul_le_mul_right n (by omega)
+          exact pow_le_pow_right₀ (by norm_num) hbK
+      _ ≤ prob T / (n * 2 ^ i) := by
+          rw [div_le_div_iff₀ (by positivity) hpos, one_mul]
+          calc (n : ℝ) * 2 ^ i ≤ 2 ^ (2 * n) := hden
+            _ = 1 * 2 ^ (2 * n) := (one_mul _).symm
+            _ ≤ (prob T * 2 ^ (b * n)) * 2 ^ (2 * n) :=
+                mul_le_mul_of_nonneg_right hTb (by positivity)
+            _ = prob T * (2 ^ (b * n) * 2 ^ (2 * n)) := by ring
+      _ ≤ _ := hlev
+  -- Hardness.
+  --
+  have hard := hH (2 ^ (K * n)) Dc (by positivity) hsize (by
+    have := hadv
+    simp only [prob_eq_card_filter, Fintype.card_fun, Fintype.card_bool, Fintype.card_fin,
+      Nat.cast_pow, Nat.cast_ofNat] at this
+    simpa using this)
+  have hexp : (k : ℝ) ^ ε ≤ ((K * n : ℕ) : ℝ) := by
+    have hard' : (2 : ℝ) ^ ((k : ℝ) ^ ε) ≤ (2 : ℝ) ^ (((K * n : ℕ)) : ℝ) := by
+      rw [Real.rpow_natCast]
+      exact_mod_cast hard
+    exact (Real.rpow_le_rpow_left_iff (by norm_num : (1 : ℝ) < 2)).mp hard'
+  have hkε : (n : ℝ) ^ 2 ≤ (k : ℝ) ^ ε := by
+    calc (n : ℝ) ^ 2 = (n : ℝ) ^ (2 : ℝ) := by norm_cast
+      _ ≤ (n : ℝ) ^ ((m : ℝ) * ε) :=
+          Real.rpow_le_rpow_of_exponent_le (by exact_mod_cast hnpos) hm2
+      _ = ((n : ℝ) ^ m) ^ ε := by rw [Real.rpow_mul (by positivity), Real.rpow_natCast]
+      _ ≤ (k : ℝ) ^ ε :=
+          Real.rpow_le_rpow (by positivity) (by exact_mod_cast hnm) hε.le
+  have hfin : (n : ℝ) * n ≤ K * n := by
+    have := hkε.trans hexp
+    push_cast at this
+    nlinarith
+  have hnK : (n : ℝ) ≤ K := le_of_mul_le_mul_right hfin (by exact_mod_cast hnpos)
+  have : n ≤ K := by exact_mod_cast hnK
+  omega
+
+end NaturalProofs
+end
+end
+
+/-! ## Source file `CobhamLean/Machine/Circuit/Barrier.lean` (module `CobhamLean.Machine.Circuit.Barrier`). -/
+
+section
+/-!
+# Cobham's class inside `P/poly`, and the natural proofs barrier for Cobham-computed generators
+
+* `cobham_in_ppoly`, `wterm_in_ppoly`: every function of Cobham's class (`Cobham f`, or the
+  value `t.eval` of a term `t : WTerm`), restricted to inputs of length `n`, has for each output
+  position `j` a circuit (`NaturalProofs.Circuit (Fin n)`) of size `≤ n ^ c + c` computing
+  the bit `(f x).getD j false`; `cobham_length_in_ppoly` does the same for the output-length
+  bits. The route is `cobham_iff_polyTime` and the tableau of `polyTime_in_ppoly`.
+* `GenInWorld G`: every output bit of the generator `G` is read off one Cobham function;
+  `genInPPoly_of_genInWorld : GenInWorld G → NaturalProofs.GenInPPoly G`.
+* `natural_proofs_barrier_world`: the vendored barrier `NaturalProofs.natural_proofs_barrier`
+  with the generator taken in Cobham's class. Conditional on the hardness hypothesis `hH`, exactly
+  as the vendored theorem.
+* `UsefulAgainstPPoly.eventually_not_mem_world`: a property useful against `P/poly` excludes,
+  for all large `n`, the length-`n` slices of every Cobham function: usefulness against
+  `P/poly` implies usefulness against Cobham's class.
+-/
+
+namespace PNP.Machine.Circuit
+
+open Complexity PNP.Machine.CobhamFP
+
+/-- **Cobham's class is in `P/poly`**, bit by bit. -/
+theorem cobham_in_ppoly {f : Word → Word} (hf : Cobham f) :
+    ∃ c : ℕ, ∀ (n j : ℕ), ∃ D : NaturalProofs.Circuit (Fin n),
+      D.size ≤ n ^ c + c ∧ ∀ x, D.eval x = (f (List.ofFn x)).getD j false :=
+  polyTime_in_ppoly (cobham_iff_polyTime.mp hf)
+
+/-- The output lengths of Cobham functions are in `P/poly`. -/
+theorem cobham_length_in_ppoly {f : Word → Word} (hf : Cobham f) :
+    ∃ c : ℕ, ∀ (n j : ℕ), ∃ D : NaturalProofs.Circuit (Fin n),
+      D.size ≤ n ^ c + c ∧ ∀ x, D.eval x = decide (j < (f (List.ofFn x)).length) :=
+  polyTime_length_in_ppoly (cobham_iff_polyTime.mp hf)
+
+/-- Every Cobham term evaluates to a function in `P/poly`. -/
+theorem wterm_in_ppoly (t : WTerm) :
+    ∃ c : ℕ, ∀ (n j : ℕ), ∃ D : NaturalProofs.Circuit (Fin n),
+      D.size ≤ n ^ c + c ∧ ∀ x, D.eval x = (t.eval (List.ofFn x)).getD j false :=
+  cobham_in_ppoly (cobham_eval t)
+
+/-- A generator `G k : {0,1}^k → {0,1}^(2k)` computed in Cobham's class: some Cobham function `g`
+gives every output bit, `G k x j = (g x).getD j false`. -/
+def GenInWorld (G : (k : ℕ) → (Fin k → Bool) → Fin (2 * k) → Bool) : Prop :=
+  ∃ g : Word → Word, Cobham g ∧ ∀ k (x : Fin k → Bool) (j : Fin (2 * k)),
+    G k x j = (g (List.ofFn x)).getD j.val false
+
+/-- A generator in Cobham's class is in `P/poly` in the sense of the vendored barrier. -/
+theorem genInPPoly_of_genInWorld {G : (k : ℕ) → (Fin k → Bool) → Fin (2 * k) → Bool}
+    (hG : GenInWorld G) : NaturalProofs.GenInPPoly G := by
+  obtain ⟨g, hg, hGg⟩ := hG
+  obtain ⟨c, hc⟩ := cobham_in_ppoly hg
+  refine ⟨c, fun k j => ?_⟩
+  obtain ⟨D, hD, hDe⟩ := hc k j.val
+  exact ⟨D, hD, fun x => (hDe x).trans (hGg k x j).symm⟩
+
+/-- The generator read off a word function `g`: `x ↦ (g x).getD j false` for `j < 2k`. -/
+def worldGen (g : Word → Word) (k : ℕ) (x : Fin k → Bool) (j : Fin (2 * k)) : Bool :=
+  (g (List.ofFn x)).getD j.val false
+
+theorem genInWorld_worldGen {g : Word → Word} (hg : Cobham g) : GenInWorld (worldGen g) :=
+  ⟨g, hg, fun _ _ _ => rfl⟩
+
+/-- **The natural proofs barrier for Cobham-computed generators.** If a generator computed in Cobham's class
+has hardness at least `2 ^ (k ^ ε)` for some `ε > 0` and infinitely many `k`, then no
+`P/poly`-natural property is useful against `P/poly`. Conditional on the hardness hypothesis
+`hH`, as `NaturalProofs.natural_proofs_barrier` (Razborov–Rudich 1997, Theorem 4.1). -/
+theorem natural_proofs_barrier_world (G : (k : ℕ) → (Fin k → Bool) → Fin (2 * k) → Bool)
+    (hG : GenInWorld G) (ε : ℝ) (hε : 0 < ε)
+    (hH : ∀ k₀ : ℕ, ∃ k ≥ k₀, NaturalProofs.HardnessAtLeast G k (2 ^ ((k : ℝ) ^ ε))) :
+    ¬ ∃ C : NaturalProofs.Property, NaturalProofs.IsNatural C ∧
+      NaturalProofs.UsefulAgainstPPoly C :=
+  NaturalProofs.natural_proofs_barrier G (genInPPoly_of_genInWorld hG) ε hε hH
+
+/-- The barrier for the generator `worldGen g` of a Cobham function `g`. -/
+theorem natural_proofs_barrier_cobham {g : Word → Word} (hg : Cobham g) (ε : ℝ) (hε : 0 < ε)
+    (hH : ∀ k₀ : ℕ, ∃ k ≥ k₀, NaturalProofs.HardnessAtLeast (worldGen g) k (2 ^ ((k : ℝ) ^ ε))) :
+    ¬ ∃ C : NaturalProofs.Property, NaturalProofs.IsNatural C ∧
+      NaturalProofs.UsefulAgainstPPoly C :=
+  natural_proofs_barrier_world _ (genInWorld_worldGen hg) ε hε hH
+
+theorem pow_add_lt_pow_succ {n c : ℕ} (hn : c + 2 ≤ n) : n ^ c + c < n ^ (c + 1) := by
+  have h1 : 1 ≤ n ^ c := Nat.one_le_pow _ _ (by omega)
+  have h2 : n ^ (c + 1) = n * n ^ c := by ring
+  rw [h2]
+  nlinarith
+
+/-- **Usefulness against `P/poly` implies usefulness against Cobham's class**: for a Cobham
+function `g` and an output position `j`, a property useful against `P/poly` contains no
+length-`n` slice `x ↦ (g x).getD j false` for large `n`. -/
+theorem UsefulAgainstPPoly.eventually_not_mem_world {C : NaturalProofs.Property}
+    (hC : NaturalProofs.UsefulAgainstPPoly C) {g : Word → Word} (hg : Cobham g) (j : ℕ) :
+    ∃ N : ℕ, ∀ n ≥ N, (fun x : Fin n → Bool => (g (List.ofFn x)).getD j false) ∉ C n := by
+  obtain ⟨c, hc⟩ := cobham_in_ppoly hg
+  obtain ⟨N, hN⟩ := hC (c + 1)
+  refine ⟨N + c + 2, fun n hn hmem => ?_⟩
+  obtain ⟨D, hD, hDe⟩ := hc n j
+  have h := hN n (by omega) _ hmem D (funext hDe)
+  have := pow_add_lt_pow_succ (n := n) (c := c) (by omega)
+  omega
+
+end PNP.Machine.Circuit
+end
+
+/-! ## Source file `CobhamLean/Machine/AssumePEqNP.lean` (module `CobhamLean.Machine.AssumePEqNP`). -/
+
+section
+/-!
+# Assume `P = NP`: what the hypothetical decider of positive 1-in-3-SAT looks like
+
+The following facts concern positive 1-in-3-SAT (`OneInThreeSAT`). Each of the
+first three is an implication *from* `PEqNP`; none asserts `PEqNP` or its negation.
+
+* `pEqNP_atom_levin`: under `PEqNP` positive 1-in-3-SAT is decided by a fixed polynomial-time Karp
+  reduction `r` to SAT (Cook–Levin, `sat_np_hard`) followed by the clocked term search
+  `levinT C K` of `Machine/CobhamLevinT1.lean`, for some constants `C K`.
+* `pEqNP_atom_normalForm`: under `PEqNP` the indicator of positive 1-in-3-SAT is one normal form
+  `optDecode (universalSteps ⟨c, ⟨x, clockWord a e x⟩⟩)` (`Machine/NormalForm.lean`).
+* `pEqNP_atom_ppoly`: under `PEqNP` positive 1-in-3-SAT has polynomial-size circuits
+  (`Circuit.cobham_in_ppoly`); contrapositive `not_pEqNP_of_atom_not_ppoly`: a superpolynomial
+  circuit lower bound for positive 1-in-3-SAT would refute `PEqNP`.
+* `relativized_consistency` (record): in the relativized class `CobhamWith O` with
+  `O := indicator OneInThreeSAT`, positive 1-in-3-SAT is a Cobham program (`cobhamWith_atom`), so a property
+  obtained only from the closure fields of `WorldClosedWith O` for every oracle `O` contains positive
+  1-in-3-SAT there and cannot exclude it. This is the instantiation `O := indicator OneInThreeSAT`,
+  in the same tautological sense as `no_oracleUniform_invariant`; it is not a relativization
+  theorem in the sense of Baker–Gill–Solovay. Under `PEqNP` the relativized class equals the
+  unrelativized class (`cobham_of_cobhamWith_atom`).
+-/
+
+namespace PNP.Machine.CobhamFP
+
+open Complexity PNP.Machine PNP.Machine.Pairing PNP.Machine.Atom PNP.Machine.CobhamFP.Levin
+
+noncomputable section
+
+/-- Positive 1-in-3-SAT's language is in `P` under `PEqNP`. -/
+theorem inP_oneInThreeSAT_of_pEqNP (hP : PEqNP) : InP OneInThreeSAT :=
+  pEqNP_iff.1 hP _ oneInThreeSAT_inNP
+
+/-- Positive 1-in-3-SAT's indicator is a Cobham function under `PEqNP`. -/
+theorem cobham_atom_of_pEqNP (hP : PEqNP) : Cobham (indicator OneInThreeSAT) :=
+  (cobham_indicator_iff _).2 (inP_oneInThreeSAT_of_pEqNP hP)
+
+/-- **Positive 1-in-3-SAT's decider as a clocked term search.** If `P = NP`, there are a Cobham function
+`r` with `x ∈ OneInThreeSAT ↔ r x ∈ SAT` (a Karp reduction, from Cook–Levin) and constants
+`C K` such that the indicator of positive 1-in-3-SAT is `levinT C K ∘ r`: run every Cobham term `i < |r x| + C`
+on `r x` for `C (|r x| + 1)^K` steps and accept iff one returns an accepted SAT certificate.
+`levinT C K ∘ r` is itself a Cobham function (`cobham_levinT`). -/
+theorem pEqNP_atom_levin (hP : PEqNP) :
+    ∃ (r : Word → Word) (C K : ℕ), Cobham r ∧ (∀ x, OneInThreeSAT x ↔ SAT.SAT (r x)) ∧
+      Cobham (fun x => levinT C K (r x)) ∧
+      ∀ x, indicator OneInThreeSAT x = levinT C K (r x) := by
+  obtain ⟨r, hr, hred⟩ := sat_np_hard OneInThreeSAT oneInThreeSAT_inNP
+  obtain ⟨C, K, hCK⟩ := levinT_optimality hP
+  have hrc : Cobham r := cobham_of_polyTime hr
+  refine ⟨r, C, K, hrc, hred, Cobham.comp (cobham_levinT C K) hrc, fun x => ?_⟩
+  rw [hCK, satBit, indicator]
+  simp only [List.cons.injEq, and_true, decide_eq_decide]
+  exact hred x
+
+/-- **The hypothetical decider in normal form.** If `P = NP`, there are a code word `c` and
+constants `a e` with `indicator OneInThreeSAT x = optDecode (universalSteps ⟨c, ⟨x, 1^{a (|x| +
+1)^e}⟩⟩)` for every `x`: positive 1-in-3-SAT's decider is the fixed universal interpreter on one constant
+code and a polynomial clock. -/
+theorem pEqNP_atom_normalForm (hP : PEqNP) :
+    ∃ (c : Word) (a e : ℕ), ∀ x, indicator OneInThreeSAT x =
+      optDecode (universalSteps (pairWords c (pairWords x (clockWord a e x)))) :=
+  normalForm (cobham_atom_of_pEqNP hP)
+
+/-- Positive 1-in-3-SAT has polynomial-size circuits: for some `c` and every input length `n` a circuit
+of size `≤ n ^ c + c` decides `OneInThreeSAT` on words of length `n`. -/
+def AtomInPPoly : Prop :=
+  ∃ c : ℕ, ∀ n : ℕ, ∃ D : NaturalProofs.Circuit (Fin n),
+    D.size ≤ n ^ c + c ∧ ∀ x, (D.eval x = true ↔ OneInThreeSAT (List.ofFn x))
+
+/-- **Under `P = NP` positive 1-in-3-SAT is in `P/poly`.** Cobham's class is in `P/poly`
+(`Circuit.cobham_in_ppoly`), applied to bit `0` of the indicator of positive 1-in-3-SAT. Its contrapositive
+`not_pEqNP_of_atom_not_ppoly` says a (non-uniform) superpolynomial circuit lower bound for positive
+1-in-3-SAT would refute `P = NP`. It does not say that every refutation of `P = NP` yields such a
+bound: a refutation gives only `¬ Cobham (indicator OneInThreeSAT)`, a uniform lower bound. -/
+theorem pEqNP_atom_ppoly (hP : PEqNP) : AtomInPPoly := by
+  obtain ⟨c, hc⟩ := Circuit.cobham_in_ppoly (cobham_atom_of_pEqNP hP)
+  refine ⟨c, fun n => ?_⟩
+  obtain ⟨D, hD, hDe⟩ := hc n 0
+  refine ⟨D, hD, fun x => ?_⟩
+  rw [hDe x]
+  simp [indicator]
+
+/-- **Contrapositive**: if positive 1-in-3-SAT has no polynomial-size circuits, then `P ≠ NP`. -/
+theorem not_pEqNP_of_atom_not_ppoly (h : ¬ AtomInPPoly) : ¬ PEqNP :=
+  fun hP => h (pEqNP_atom_ppoly hP)
+
+/-- Positive 1-in-3-SAT is a program of Cobham's class relativized to its own indicator. -/
+theorem cobhamWith_atom : CobhamWith (indicator OneInThreeSAT) (indicator OneInThreeSAT) :=
+  .oracle
+
+/-- Under `PEqNP` Cobham's class relativized to positive 1-in-3-SAT is Cobham's class itself. -/
+theorem cobham_of_cobhamWith_atom (hP : PEqNP) {f : Word → Word}
+    (hf : CobhamWith (indicator OneInThreeSAT) f) : Cobham f := by
+  induction hf with
+  | oracle => exact cobham_atom_of_pEqNP hP
+  | id => exact .id
+  | nil => exact .nil
+  | cons b => exact .cons b
+  | fst => exact .fst
+  | snd => exact .snd
+  | smash => exact .smash
+  | comp _ _ hf hg => exact .comp hf hg
+  | pair _ _ hf hg => exact .pair hf hg
+  | lrn _ _ _ _ hb hg hh₀ hh₁ hk => exact .lrn hg hh₀ hh₁ hk hb
+
+/-- **Relativized consistency (a record, not a relativization theorem).** Let `Φ O` be a
+property that, for every added base piece `O`, is closed under the closure rules of Cobham's class and contains
+`O` (`WorldClosedWith O (Φ O)`). Then, with `O := indicator OneInThreeSAT`:
+positive 1-in-3-SAT is a program of the relativized class (`cobhamWith_atom`); every program of that class
+has `Φ O`; and `Φ` cannot exclude positive 1-in-3-SAT (resp. the SAT indicator,
+`no_oracleUniform_invariant`) for every oracle. Hence an
+argument which uses only these closure fields, uniformly in the oracle, cannot separate positive
+1-in-3-SAT from Cobham's class. The proof is the instantiation; no oracle `P` vs `NP` statement is
+involved. -/
+theorem relativized_consistency (Φ : (Word → Word) → (Word → Word) → Prop)
+    (hΦ : ∀ O, WorldClosedWith O (Φ O)) :
+    CobhamWith (indicator OneInThreeSAT) (indicator OneInThreeSAT) ∧
+      (∀ f, CobhamWith (indicator OneInThreeSAT) f → Φ (indicator OneInThreeSAT) f) ∧
+      (¬ ∀ O, ¬ Φ O (indicator OneInThreeSAT)) ∧ (¬ ∀ O, ¬ Φ O satIndicator) :=
+  ⟨cobhamWith_atom, fun _ hf => (hΦ _).sub hf,
+    fun h => h _ (hΦ (indicator OneInThreeSAT)).2, no_oracleUniform_invariant Φ hΦ⟩
+
+/-- The hypothesis of `relativized_consistency` is satisfiable (the trivial property). -/
+example : CobhamWith (indicator OneInThreeSAT) (indicator OneInThreeSAT) ∧
+    (∀ f, CobhamWith (indicator OneInThreeSAT) f → True) ∧
+    (¬ ∀ _O : Word → Word, ¬ True) ∧ (¬ ∀ _O : Word → Word, ¬ True) :=
+  relativized_consistency (fun _ _ => True) fun _ =>
+    ⟨⟨{ P := fun _ => True, base_id := trivial, base_nil := trivial,
+        base_cons := fun _ => trivial, base_fst := trivial, base_snd := trivial,
+        base_smash := trivial, comp := fun _ _ => trivial, pair := fun _ _ => trivial,
+        lrn := fun _ _ _ _ _ => trivial }, rfl⟩, trivial⟩
+
+end
+
+end PNP.Machine.CobhamFP
+end
+
+/-! ## Source file `CobhamLean/Machine/Schaefer/Template.lean` (module `CobhamLean.Machine.Schaefer.Template`). -/
+
+section
+/-!
+# Boolean templates and the six Schaefer operations
+
+* `BRel`: a Boolean relation of arity `k ≤ 3`, given by its truth table `Fin (2 ^ k) → Bool`,
+  indexed by the big-endian value `bitsVal` of a tuple (on three bits this is `bitIndex` of
+  `Machine/SizeCurve.lean`). `BRel.eval R t` is `false` unless `t` has length `R.arity`.
+* `Template`: a finite list of such relations.
+* `Preserves op R`: the ternary operation `op` maps any three tuples of `R`, coordinatewise,
+  into `R`. `Pol Γ op`: `op` preserves every relation of `Γ`.
+* `SchaeferOp`: the six operations constant `0`, constant `1`, `∧`, `∨`, majority, minority
+  (`x ⊕ y ⊕ z`). Each is read as a ternary operation (`SchaeferOp.apply`); for the constants
+  and the binary operations the unused arguments are ignored, which gives the same preservation
+  condition as the unary or binary operation.
+* `SchaeferTractable Γ`: some Schaefer operation preserves every relation of `Γ`.
+
+All of these are decidable by a finite enumeration (`preserves_iff_preservesB`,
+`schaeferTractable_iff`), and the classification of the four templates of interest is computed
+by `decide` (`schaeferOps_atomΓ`, `schaeferOps_twoSATΓ`, `schaeferOps_hornΓ`,
+`schaeferOps_xorΓ`): positive 1-in-3-SAT `{oneInThree}` has none of the six operations; the 2-SAT, Horn and
+XOR templates have exactly majority, `∧` and minority respectively.
+-/
+
+namespace PNP.Machine.Schaefer
+
+/-! ### Relations and templates -/
+
+theorem BRel.length_of_eval {R : BRel} {t : List Bool} (h : R.eval t = true) :
+    t.length = R.arity := by
+  unfold BRel.eval at h
+  split at h
+  · assumption
+  · exact absurd h (by simp)
+
+/-- The relation of arity `k` whose table at index `i` is `f i`. -/
+def BRel.ofFun (k : ℕ) (hk : k ≤ 3) (f : ℕ → Bool) : BRel := ⟨k, hk, fun i => f i.val⟩
+
+/-! ### Enumeration of tuples -/
+
+/-- All bit lists of length `k`. -/
+def boolLists : ℕ → List (List Bool)
+  | 0 => [[]]
+  | k + 1 => (boolLists k).flatMap fun t => [false :: t, true :: t]
+
+theorem mem_boolLists : ∀ {k : ℕ} {t : List Bool}, t ∈ boolLists k ↔ t.length = k
+  | 0, t => by cases t <;> simp [boolLists]
+  | k + 1, [] => by simp [boolLists]
+  | k + 1, b :: t => by
+    simp only [boolLists, List.mem_flatMap, List.mem_cons, List.not_mem_nil, or_false,
+      List.length_cons, Nat.add_right_cancel_iff]
+    constructor
+    · rintro ⟨s, hs, h | h⟩ <;>
+      · obtain ⟨-, rfl⟩ := List.cons.inj h
+        exact mem_boolLists.1 hs
+    · intro h
+      refine ⟨t, mem_boolLists.2 h, ?_⟩
+      cases b <;> simp
+
+/-! ### Polymorphisms -/
+
+/-- Coordinatewise application of a ternary operation to three bit lists. -/
+def map3 (op : Bool → Bool → Bool → Bool) : List Bool → List Bool → List Bool → List Bool
+  | a :: l₁, b :: l₂, c :: l₃ => op a b c :: map3 op l₁ l₂ l₃
+  | _, _, _ => []
+
+/-- `op` preserves `R`: applied coordinatewise to any three tuples of `R`, it gives a tuple
+of `R`. -/
+def Preserves (op : Bool → Bool → Bool → Bool) (R : BRel) : Prop :=
+  ∀ r₁ r₂ r₃ : List Bool, R.eval r₁ = true → R.eval r₂ = true → R.eval r₃ = true →
+    R.eval (map3 op r₁ r₂ r₃) = true
+
+/-- `op` is a polymorphism of the template `Γ`: it preserves every relation of `Γ`. -/
+def Pol (Γ : Template) (op : Bool → Bool → Bool → Bool) : Prop :=
+  ∀ R ∈ Γ, Preserves op R
+
+/-- Boolean form of `Preserves`, by enumeration of the tuples of length `R.arity`. -/
+def preservesB (op : Bool → Bool → Bool → Bool) (R : BRel) : Bool :=
+  (boolLists R.arity).all fun r₁ => (boolLists R.arity).all fun r₂ =>
+    (boolLists R.arity).all fun r₃ =>
+      !(R.eval r₁ && R.eval r₂ && R.eval r₃) || R.eval (map3 op r₁ r₂ r₃)
+
+theorem preserves_iff_preservesB (op : Bool → Bool → Bool → Bool) (R : BRel) :
+    Preserves op R ↔ preservesB op R = true := by
+  simp only [preservesB, List.all_eq_true, mem_boolLists, Bool.or_eq_true, Bool.not_eq_true',
+    Bool.and_eq_false_iff]
+  constructor
+  · intro h r₁ _ r₂ _ r₃ _
+    by_cases h₁ : R.eval r₁ = true
+    · by_cases h₂ : R.eval r₂ = true
+      · by_cases h₃ : R.eval r₃ = true
+        · exact Or.inr (h r₁ r₂ r₃ h₁ h₂ h₃)
+        · exact Or.inl (Or.inr (by simpa using h₃))
+      · exact Or.inl (Or.inl (Or.inr (by simpa using h₂)))
+    · exact Or.inl (Or.inl (Or.inl (by simpa using h₁)))
+  · intro h r₁ r₂ r₃ h₁ h₂ h₃
+    rcases h r₁ (BRel.length_of_eval h₁) r₂ (BRel.length_of_eval h₂) r₃
+        (BRel.length_of_eval h₃) with ((h | h) | h) | h
+    · simp [h₁] at h
+    · simp [h₂] at h
+    · simp [h₃] at h
+    · exact h
+
+/-- Boolean form of `Pol`. -/
+def polB (Γ : Template) (op : Bool → Bool → Bool → Bool) : Bool :=
+  Γ.all fun R => preservesB op R
+
+theorem pol_iff_polB (Γ : Template) (op : Bool → Bool → Bool → Bool) :
+    Pol Γ op ↔ polB Γ op = true := by
+  simp only [Pol, polB, List.all_eq_true, preserves_iff_preservesB]
+
+/-! ### The six Schaefer operations -/
+
+/-- The six operations of Schaefer's tractable cases: constant `0` (0-valid), constant `1`
+(1-valid), `∧` (Horn), `∨` (dual Horn), majority (bijunctive), minority (affine). -/
+inductive SchaeferOp
+  | zero
+  | one
+  | and
+  | or
+  | maj
+  | minority
+  deriving DecidableEq, Repr
+
+/-- Each Schaefer operation as a ternary Boolean operation. -/
+def SchaeferOp.apply : SchaeferOp → Bool → Bool → Bool → Bool
+  | .zero => fun _ _ _ => false
+  | .one => fun _ _ _ => true
+  | .and => fun x y _ => x && y
+  | .or => fun x y _ => x || y
+  | .maj => fun x y z => (x && y) || (y && z) || (x && z)
+  | .minority => fun x y z => Bool.xor x (Bool.xor y z)
+
+/-- The list of the six operations. -/
+def SchaeferOp.all : List SchaeferOp := [.zero, .one, .and, .or, .maj, .minority]
+
+theorem SchaeferOp.mem_all (o : SchaeferOp) : o ∈ SchaeferOp.all := by
+  cases o <;> simp [SchaeferOp.all]
+
+/-- **Schaefer tractability** (polymorphism form): one of the six operations is a polymorphism
+of every relation of `Γ`. -/
+def SchaeferTractable (Γ : Template) : Prop :=
+  ∃ o : SchaeferOp, Pol Γ o.apply
+
+/-- The Schaefer operations that are polymorphisms of `Γ`, in the order of `SchaeferOp.all`. -/
+def schaeferOps (Γ : Template) : List SchaeferOp :=
+  SchaeferOp.all.filter fun o => polB Γ o.apply
+
+theorem mem_schaeferOps {Γ : Template} {o : SchaeferOp} :
+    o ∈ schaeferOps Γ ↔ Pol Γ o.apply := by
+  simp [schaeferOps, SchaeferOp.mem_all, pol_iff_polB]
+
+theorem schaeferTractable_iff (Γ : Template) : SchaeferTractable Γ ↔ schaeferOps Γ ≠ [] := by
+  rw [Ne, List.eq_nil_iff_forall_not_mem]
+  simp only [not_forall, not_not, mem_schaeferOps, SchaeferTractable]
+
+/-! ### Positive 1-in-3-SAT and the three control templates -/
+
+theorem atomRel_eval (a b c : Bool) :
+    atomRel.eval [a, b, c] = CobhamFP.oneInThree (CobhamFP.bitIndex a b c) := by
+  cases a <;> cases b <;> cases c <;> rfl
+
+/-- `x` (unary, table `10` from index `1` down). -/
+def posRel : BRel := .ofFun 1 (by omega) fun i => i == 1
+
+/-- `¬ x`. -/
+def negRel : BRel := .ofFun 1 (by omega) fun i => i == 0
+
+/-- `x ∨ y` (false only at index `0`). -/
+def or2Rel : BRel := .ofFun 2 (by omega) fun i => i != 0
+
+/-- `x ∨ ¬ y` (false only at `(x, y) = (0, 1)`, index `1`). -/
+def or2NegRel : BRel := .ofFun 2 (by omega) fun i => i != 1
+
+/-- `¬ x ∨ y` (false only at `(1, 0)`, index `2`). -/
+def impRel : BRel := .ofFun 2 (by omega) fun i => i != 2
+
+/-- `¬ x ∨ ¬ y` (false only at index `3`). -/
+def nand2Rel : BRel := .ofFun 2 (by omega) fun i => i != 3
+
+/-- `¬ x ∨ ¬ y ∨ z` (false only at `(1, 1, 0)`, index `6`). -/
+def horn3Rel : BRel := .ofFun 3 (by omega) fun i => i != 6
+
+/-- `¬ x ∨ ¬ y ∨ ¬ z` (false only at index `7`). -/
+def nand3Rel : BRel := .ofFun 3 (by omega) fun i => i != 7
+
+/-- `x ⊕ y = 0`. -/
+def eqRel : BRel := .ofFun 2 (by omega) fun i => i == 0 || i == 3
+
+/-- `x ⊕ y = 1`. -/
+def neqRel : BRel := .ofFun 2 (by omega) fun i => i == 1 || i == 2
+
+/-- `x ⊕ y ⊕ z = 0`. -/
+def xor3EvenRel : BRel := .ofFun 3 (by omega) fun i => i == 0 || i == 3 || i == 5 || i == 6
+
+/-- `x ⊕ y ⊕ z = 1`. -/
+def xor3OddRel : BRel := .ofFun 3 (by omega) fun i => i == 1 || i == 2 || i == 4 || i == 7
+
+/-- **2-SAT template**: every clause of width at most `2` (up to the order of the arguments). -/
+def twoSATΓ : Template := [posRel, negRel, or2Rel, or2NegRel, nand2Rel]
+
+/-- **Horn template**: every clause of width at most `3` with at most one positive literal (up
+to the order of the arguments). -/
+def hornΓ : Template := [posRel, negRel, impRel, nand2Rel, horn3Rel, nand3Rel]
+
+/-- **XOR template**: every parity equation on at most three variables. -/
+def xorΓ : Template := [posRel, negRel, eqRel, neqRel, xor3EvenRel, xor3OddRel]
+
+/-! The tables say what the docstrings say. -/
+
+theorem or2Rel_eval (x y : Bool) : or2Rel.eval [x, y] = (x || y) := by
+  cases x <;> cases y <;> rfl
+
+theorem or2NegRel_eval (x y : Bool) : or2NegRel.eval [x, y] = (x || !y) := by
+  cases x <;> cases y <;> rfl
+
+theorem impRel_eval (x y : Bool) : impRel.eval [x, y] = (!x || y) := by
+  cases x <;> cases y <;> rfl
+
+theorem nand2Rel_eval (x y : Bool) : nand2Rel.eval [x, y] = (!x || !y) := by
+  cases x <;> cases y <;> rfl
+
+theorem horn3Rel_eval (x y z : Bool) : horn3Rel.eval [x, y, z] = (!x || !y || z) := by
+  cases x <;> cases y <;> cases z <;> rfl
+
+theorem nand3Rel_eval (x y z : Bool) : nand3Rel.eval [x, y, z] = (!x || !y || !z) := by
+  cases x <;> cases y <;> cases z <;> rfl
+
+theorem eqRel_eval (x y : Bool) : eqRel.eval [x, y] = !(Bool.xor x y) := by
+  cases x <;> cases y <;> rfl
+
+theorem neqRel_eval (x y : Bool) : neqRel.eval [x, y] = Bool.xor x y := by
+  cases x <;> cases y <;> rfl
+
+theorem xor3EvenRel_eval (x y z : Bool) :
+    xor3EvenRel.eval [x, y, z] = !(Bool.xor x (Bool.xor y z)) := by
+  cases x <;> cases y <;> cases z <;> rfl
+
+theorem xor3OddRel_eval (x y z : Bool) :
+    xor3OddRel.eval [x, y, z] = Bool.xor x (Bool.xor y z) := by
+  cases x <;> cases y <;> cases z <;> rfl
+
+theorem posRel_eval (x : Bool) : posRel.eval [x] = x := by cases x <;> rfl
+
+theorem negRel_eval (x : Bool) : negRel.eval [x] = !x := by cases x <;> rfl
+
+/-! ### The classification, by `decide` -/
+
+/-- **Positive 1-in-3-SAT has no Schaefer operation.** -/
+theorem schaeferOps_atomΓ : schaeferOps atomΓ = [] := by decide
+
+/-- The 2-SAT template has exactly majority. -/
+theorem schaeferOps_twoSATΓ : schaeferOps twoSATΓ = [.maj] := by decide
+
+/-- The Horn template has exactly `∧`. -/
+theorem schaeferOps_hornΓ : schaeferOps hornΓ = [.and] := by decide
+
+/-- The XOR template has exactly minority. -/
+theorem schaeferOps_xorΓ : schaeferOps xorΓ = [.minority] := by decide
+
+/-- **`atom_not_schaeferTractable`**: no Schaefer operation preserves positive 1-in-3. -/
+theorem atom_not_schaeferTractable : ¬ SchaeferTractable atomΓ := by
+  rw [schaeferTractable_iff, schaeferOps_atomΓ]
+  exact fun h => h rfl
+
+theorem pol_twoSATΓ_maj : Pol twoSATΓ SchaeferOp.maj.apply :=
+  mem_schaeferOps.1 (by rw [schaeferOps_twoSATΓ]; simp)
+
+theorem pol_hornΓ_and : Pol hornΓ SchaeferOp.and.apply :=
+  mem_schaeferOps.1 (by rw [schaeferOps_hornΓ]; simp)
+
+theorem pol_xorΓ_minority : Pol xorΓ SchaeferOp.minority.apply :=
+  mem_schaeferOps.1 (by rw [schaeferOps_xorΓ]; simp)
+
+theorem schaeferTractable_twoSATΓ : SchaeferTractable twoSATΓ := ⟨_, pol_twoSATΓ_maj⟩
+
+theorem schaeferTractable_hornΓ : SchaeferTractable hornΓ := ⟨_, pol_hornΓ_and⟩
+
+theorem schaeferTractable_xorΓ : SchaeferTractable xorΓ := ⟨_, pol_xorΓ_minority⟩
+
+end PNP.Machine.Schaefer
+end
+
+/-! ## Source file `CobhamLean/Machine/Schaefer/CSP.lean` (module `CobhamLean.Machine.Schaefer.CSP`). -/
+
+section
+/-!
+# `CSP(Γ)` as a language under the vendored SAT encoding
+
+An instance of `CSP(Γ)` is a vendored CNF formula `f`, read clause by clause as constraints:
+
+* the number `relIdx c` of leading negative literals of a clause `c` selects the relation
+  `Γ[relIdx c]`;
+* the remaining literals (`body c`) must all be positive, their variables (`scope c`) are the
+  arguments of the constraint, there are exactly `arity` of them, and they are distinct.
+
+`CSP Γ` is the set of codes `SAT.encode f` of instances with an assignment satisfying every
+constraint. A clause of positive literals has `relIdx = 0`, so for a one-relation template a
+positive clause is a constraint on the first (only) relation; in particular
+`CSP atomΓ = OneInThreeSAT` (`csp_atomΓ`), the positive 1-in-3-SAT language of
+`Machine/Atom/Gadget.lean`.
+
+**Convention.** The variables of one constraint are required to be distinct, as in
+`OneInThreeSAT` (`IsPositiveThreeCNF`). Schaefer's `SAT(S)` (STOC 1978) allows repeated
+variables in a constraint. The two agree on positive 1-in-3-SAT (that is `csp_atomΓ`); for a general
+template, repetitions amount to adding to `Γ` the relations obtained by identifying arguments,
+which are preserved by the same operations.
+-/
+
+namespace PNP.Machine.Schaefer
+
+open Complexity Complexity.SAT PNP.Machine.Atom
+
+/-- A literal is a relation-selector mark when it is negative. -/
+def isMark (l : Literal) : Bool := !l.positive
+
+/-- The index of the relation of a constraint clause: its number of leading negative
+literals. -/
+def relIdx (c : Clause) : ℕ := (c.takeWhile isMark).length
+
+/-- The argument literals of a constraint clause. -/
+def body (c : Clause) : Clause := c.dropWhile isMark
+
+/-- The argument variables of a constraint clause. -/
+def scope (c : Clause) : List ℕ := (body c).map Literal.var
+
+/-- A well-formed `Γ`-constraint: the selected relation exists, the arguments are positive,
+distinct, and as many as its arity. -/
+def ConstraintWF (Γ : Template) (c : Clause) : Prop :=
+  ∃ R, Γ[relIdx c]? = some R ∧ (scope c).length = R.arity ∧ (scope c).Nodup ∧
+    ∀ l ∈ body c, l.positive = true
+
+/-- The constraint `c` holds under `a`. -/
+def ConstraintHolds (Γ : Template) (a : Assignment) (c : Clause) : Prop :=
+  ∃ R, Γ[relIdx c]? = some R ∧ R.eval ((scope c).map a) = true
+
+/-- Every clause of `f` is a well-formed `Γ`-constraint. -/
+def IsInstance (Γ : Template) (f : CNF) : Prop := ∀ c ∈ f, ConstraintWF Γ c
+
+/-- Some assignment satisfies every constraint of `f`. -/
+def CSPSatisfiable (Γ : Template) (f : CNF) : Prop := ∃ a, ∀ c ∈ f, ConstraintHolds Γ a c
+
+/-- **`CSP(Γ)`**: the codes `SAT.encode f` of satisfiable `Γ`-instances. -/
+def CSP (Γ : Template) : Language :=
+  fun w => ∃ f, encode f = w ∧ IsInstance Γ f ∧ CSPSatisfiable Γ f
+
+theorem csp_encode_iff (Γ : Template) (f : CNF) :
+    CSP Γ (encode f) ↔ IsInstance Γ f ∧ CSPSatisfiable Γ f := by
+  constructor
+  · rintro ⟨g, hg, h1, h2⟩
+    rw [encode_injective g f hg] at h1 h2
+    exact ⟨h1, h2⟩
+  · rintro ⟨h1, h2⟩
+    exact ⟨f, rfl, h1, h2⟩
+
+/-! ### Positive clauses -/
+
+theorem relIdx_body_of_pos {c : Clause} (h : ∀ l ∈ c, l.positive = true) :
+    relIdx c = 0 ∧ body c = c := by
+  cases c with
+  | nil => exact ⟨rfl, rfl⟩
+  | cons l t =>
+    have hl : isMark l = false := by simp [isMark, h l (by simp)]
+    simp [relIdx, body, hl]
+
+theorem body_of_relIdx_eq_zero {c : Clause} (h : relIdx c = 0) : body c = c := by
+  cases c with
+  | nil => rfl
+  | cons l t =>
+    cases hl : isMark l
+    · simp [body, hl]
+    · simp [relIdx, hl] at h
+
+theorem atomΓ_getElem?_eq_some {i : ℕ} {R : BRel} : atomΓ[i]? = some R ↔ i = 0 ∧ R = atomRel := by
+  cases i with
+  | zero => simp [atomΓ, eq_comm]
+  | succ n => simp [atomΓ]
+
+theorem constraintWF_atomΓ_iff (c : Clause) :
+    ConstraintWF atomΓ c ↔
+      c.length = 3 ∧ (c.map Literal.var).Nodup ∧ ∀ l ∈ c, l.positive = true := by
+  constructor
+  · rintro ⟨R, hR, hlen, hnd, hpos⟩
+    obtain ⟨h0, rfl⟩ := atomΓ_getElem?_eq_some.1 hR
+    have hb := body_of_relIdx_eq_zero h0
+    rw [scope, hb] at hlen hnd
+    rw [hb] at hpos
+    exact ⟨by simpa [atomRel] using hlen, hnd, hpos⟩
+  · rintro ⟨hlen, hnd, hpos⟩
+    obtain ⟨h0, hb⟩ := relIdx_body_of_pos hpos
+    refine ⟨atomRel, atomΓ_getElem?_eq_some.2 ⟨h0, rfl⟩, ?_, ?_, ?_⟩
+    · rw [scope, hb]; simpa [atomRel] using hlen
+    · rw [scope, hb]; exact hnd
+    · rw [hb]; exact hpos
+
+theorem constraintHolds_atomΓ_iff (a : Assignment) {c : Clause} (hlen : c.length = 3)
+    (hpos : ∀ l ∈ c, l.positive = true) : ConstraintHolds atomΓ a c ↔ ExactlyOne a c := by
+  obtain ⟨h0, hb⟩ := relIdx_body_of_pos hpos
+  have key : atomRel.eval ((scope c).map a) = true ↔ ExactlyOne a c := by
+    rw [scope, hb]
+    match c, hlen with
+    | [⟨x, s₁⟩, ⟨y, s₂⟩, ⟨z, s₃⟩], _ =>
+      have h₁ : s₁ = true := hpos ⟨x, s₁⟩ (by simp)
+      have h₂ : s₂ = true := hpos ⟨y, s₂⟩ (by simp)
+      have h₃ : s₃ = true := hpos ⟨z, s₃⟩ (by simp)
+      subst h₁ h₂ h₃
+      rw [exactlyOne_iff_oneInThree, ← atomRel_eval]
+      rfl
+  constructor
+  · rintro ⟨R, hR, he⟩
+    obtain ⟨-, rfl⟩ := atomΓ_getElem?_eq_some.1 hR
+    exact key.1 he
+  · intro h
+    exact ⟨atomRel, atomΓ_getElem?_eq_some.2 ⟨h0, rfl⟩, key.2 h⟩
+
+/-- **Positive 1-in-3-SAT coincides with positive 1-in-3-SAT**: `CSP {oneInThree}` is the language
+`OneInThreeSAT` of `Machine/Atom/Gadget.lean`, as a language on the same vendored codes. -/
+theorem csp_atomΓ : CSP atomΓ = OneInThreeSAT := by
+  funext w
+  apply propext
+  constructor
+  · rintro ⟨f, rfl, hI, a, ha⟩
+    have hP : IsPositiveThreeCNF f := fun c hc => (constraintWF_atomΓ_iff c).1 (hI c hc)
+    refine (oneInThreeSAT_encode_iff f).2 ⟨hP, a, fun c hc => ?_⟩
+    exact (constraintHolds_atomΓ_iff a (hP c hc).1 (hP c hc).2.2).1 (ha c hc)
+  · rintro ⟨f, rfl, hP, a, ha⟩
+    refine ⟨f, rfl, fun c hc => (constraintWF_atomΓ_iff c).2 (hP c hc), a, fun c hc => ?_⟩
+    exact (constraintHolds_atomΓ_iff a (hP c hc).1 (hP c hc).2.2).2 (ha c hc)
+
+/-- Non-vacuity: a Horn instance `¬x₀ ∨ ¬x₁ ∨ x₂` (relation index `4` of `hornΓ`, so four
+selector marks, then the arguments `x₀, x₁, x₂`) is in `CSP hornΓ`. -/
+example : CSP hornΓ (encode [[⟨0, false⟩, ⟨0, false⟩, ⟨0, false⟩, ⟨0, false⟩,
+    P 0, P 1, P 2]]) := by
+  refine (csp_encode_iff _ _).2 ⟨fun c hc => ?_, fun _ => false, fun c hc => ?_⟩ <;>
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc <;> subst hc
+  · exact ⟨horn3Rel, rfl, rfl, by decide, by decide⟩
+  · exact ⟨horn3Rel, rfl, rfl⟩
+
+end PNP.Machine.Schaefer
+end
+
+/-! ## Source file `CobhamLean/Machine/Schaefer.lean` (module `CobhamLean.Machine.Schaefer`). -/
+
+section
+/-!
+# Separating properties in Schaefer form
+
+The statement `Nonempty WorldInvariant` (equivalent to `¬ PEqNP`) asks for a
+property of Cobham functions that the SAT indicator lacks. This file restates the part of it that
+concerns positive 1-in-3-SAT in a form that **distinguishes** the NP-complete template, positive 1-in-3, from the
+polynomial controls 2-SAT, Horn-SAT and XOR-SAT: the controls have a Schaefer polymorphism
+(majority, `∧`, minority) and positive 1-in-3-SAT has none (`Machine/Schaefer/Template.lean`, by `decide`).
+The hypothesis studied here says: *a Cobham program for a Boolean CSP forces a Schaefer polymorphism of
+its template.*
+
+* S1 (`Machine/Schaefer/Template.lean`, `Machine/Schaefer/CSP.lean`): templates of relations of
+  arity `≤ 3`; `CSP Γ` on the vendored `SAT.encode` codes; `csp_atomΓ : CSP atomΓ =
+  OneInThreeSAT`.
+* S2 (`Machine/Schaefer/Template.lean`): `Pol`, `SchaeferOp`, `SchaeferTractable`;
+  `atom_not_schaeferTractable`; `pol_twoSATΓ_maj`, `pol_hornΓ_and`, `pol_xorΓ_minority`; the
+  full lists `schaeferOps_*`.
+* S3 (here): the tractable direction for the three controls, with the Cobham facts as the fields
+  of `ControlTemplatesCobham` (hypotheses, not proved here; see its docstring).
+* S4 (here): `SchaeferExtraction` (all templates) and `AtomExtraction` (positive 1-in-3-SAT only), with
+  `not_pEqNP_of_schaeferExtraction` and `atomExtraction_iff_not_pEqNP`. The hypothesis itself,
+  `schaefer_extraction`, is in `Machine/SchaeferOpen.lean`.
+
+**Cited, not formalized.** Schaefer's dichotomy (T. J. Schaefer, *The complexity of
+satisfiability problems*, STOC 1978, Theorem 2.1; polymorphism form by Jeavons–Cohen–Gyssens,
+J. ACM 44 (1997)): `SAT(Γ)` is in P when `Γ` has one of the six operations, NP-complete
+otherwise. Neither half is formalized here, except the tractable half for the three control
+templates as hypotheses (S3) and the hardness half for positive 1-in-3-SAT (`oneInThreeSAT_np_complete`).
+Neither `PEqNP` nor its negation is asserted.
+-/
+
+namespace PNP.Machine.Schaefer
+
+open Complexity PNP.Machine PNP.Machine.CobhamFP PNP.Machine.Atom
+
+noncomputable section
+
+/-! ### S3: the tractable direction for the controls -/
+
+/-- The three control templates. -/
+def controlTemplates : List Template := [twoSATΓ, hornΓ, xorΓ]
+
+/-- Every control template has a Schaefer operation (majority, `∧`, minority), proved by
+`decide`. -/
+theorem schaeferTractable_of_mem_controlTemplates {Γ : Template} (h : Γ ∈ controlTemplates) :
+    SchaeferTractable Γ := by
+  simp only [controlTemplates, List.mem_cons, List.not_mem_nil, or_false] at h
+  rcases h with rfl | rfl | rfl
+  · exact schaeferTractable_twoSATΓ
+  · exact schaeferTractable_hornΓ
+  · exact schaeferTractable_xorΓ
+
+/-- **Hypotheses (S3): the controls are Cobham programs.** The indicators of `CSP twoSATΓ`,
+`CSP hornΓ`, `CSP xorΓ` (vendored `SAT.encode` codes, `Machine/Schaefer/CSP.lean`) are Cobham
+functions.
+
+These are the statements the controls track `Machine/Controls/` is to supply as `cobham_twoSAT`,
+`cobham_hornSAT`, `cobham_xorSAT`. At the time of writing only `cobham_hornSAT`
+(`Machine/Controls/Cobham.lean`) has landed, and it is about the language `Controls.HornSAT` of
+the fixed-width layout, not about `CSP hornΓ` on `SAT.encode` codes; a polynomial-time
+translation between the two encodings would discharge the field `horn`. All three fields are
+true (each language is in P by the standard algorithms: implication-graph 2-SAT, unit
+propagation, Gaussian elimination over GF(2)), but none is proved here. -/
+structure ControlTemplatesCobham : Prop where
+  /-- To be supplied by `cobham_twoSAT`. -/
+  twoSAT : Cobham (indicator (CSP twoSATΓ))
+  /-- To be supplied by `cobham_hornSAT` and an encoding translation. -/
+  horn : Cobham (indicator (CSP hornΓ))
+  /-- To be supplied by `cobham_xorSAT`. -/
+  xor : Cobham (indicator (CSP xorΓ))
+
+/-- **The tractable direction on the controls** (conditional on `ControlTemplatesCobham`): each
+control template is a Cobham program and has a Schaefer polymorphism. Schaefer's full tractable
+direction (all six operations, all templates) is cited, not formalized. -/
+theorem controls_tractable (h : ControlTemplatesCobham) :
+    ∀ Γ ∈ controlTemplates, Cobham (indicator (CSP Γ)) ∧ SchaeferTractable Γ := by
+  intro Γ hΓ
+  refine ⟨?_, schaeferTractable_of_mem_controlTemplates hΓ⟩
+  simp only [controlTemplates, List.mem_cons, List.not_mem_nil, or_false] at hΓ
+  rcases hΓ with rfl | rfl | rfl
+  · exact h.twoSAT
+  · exact h.horn
+  · exact h.xor
+
+/-! ### S4: the distinguishing hypothesis -/
+
+/-- **Schaefer extraction** (all templates): a Cobham program for `CSP Γ` forces a Schaefer
+polymorphism of `Γ`.
+
+Under `¬ PEqNP` this is the hardness half of Schaefer's theorem (Schaefer 1978, Theorem 2.1:
+without one of the six operations `CSP Γ` is NP-complete, hence not in P), cited, not
+formalized; with the distinct-variable convention of `CSP` (`Machine/Schaefer/CSP.lean`) it
+additionally needs that convention not to change the classification, which holds for positive 1-in-3-SAT
+(`csp_atomΓ`) and is not checked here for other templates. The value of this form: the hypothesis
+names the feature that separates positive 1-in-3-SAT from the controls (a polymorphism), and invites
+per-rule extraction: for each of the nine Cobham rules, how a polymorphism of the decided CSP is
+read off the program. -/
+def SchaeferExtraction : Prop :=
+  ∀ Γ : Template, Cobham (indicator (CSP Γ)) → SchaeferTractable Γ
+
+/-- **Atom extraction**: the specialization of `SchaeferExtraction` to positive 1-in-3-SAT. -/
+def AtomExtraction : Prop :=
+  Cobham (indicator OneInThreeSAT) → SchaeferTractable atomΓ
+
+theorem atomExtraction_of_schaeferExtraction (h : SchaeferExtraction) : AtomExtraction := by
+  intro hc
+  exact h atomΓ (csp_atomΓ ▸ hc)
+
+/-- The controls are not counterexamples to extraction: on every control template the
+conclusion holds outright. -/
+theorem extraction_controlTemplates :
+    ∀ Γ ∈ controlTemplates, Cobham (indicator (CSP Γ)) → SchaeferTractable Γ :=
+  fun _ hΓ _ => schaeferTractable_of_mem_controlTemplates hΓ
+
+/-- Positive 1-in-3-SAT indicator is a Cobham program iff `PEqNP` (`oneInThreeSAT_np_complete`). -/
+theorem cobham_oneInThree_iff_pEqNP : Cobham (indicator OneInThreeSAT) ↔ PEqNP :=
+  (cobham_indicator_iff _).trans (inP_iff_pEqNP_of_npComplete oneInThreeSAT_np_complete)
+
+/-- Since positive 1-in-3-SAT has no Schaefer operation, atom extraction says exactly that positive 1-in-3-SAT
+indicator is not a Cobham program. -/
+theorem atomExtraction_iff_not_cobham :
+    AtomExtraction ↔ ¬ Cobham (indicator OneInThreeSAT) :=
+  ⟨fun h hc => atom_not_schaeferTractable (h hc), fun h hc => absurd hc h⟩
+
+/-- **Atom extraction is equivalent to `¬ PEqNP`.** (`⇒`: a Cobham program for positive 1-in-3-SAT would
+give a Schaefer polymorphism of `{oneInThree}`, which has none. `⇐`: under `¬ PEqNP` the
+premise is false.) -/
+theorem atomExtraction_iff_not_pEqNP : AtomExtraction ↔ ¬ PEqNP :=
+  atomExtraction_iff_not_cobham.trans (not_congr cobham_oneInThree_iff_pEqNP)
+
+/-- Atom extraction is equivalent to `Nonempty WorldInvariant`. -/
+theorem atomExtraction_iff_nonempty_worldInvariant : AtomExtraction ↔ Nonempty WorldInvariant :=
+  atomExtraction_iff_not_cobham.trans not_cobham_oneInThree_iff
+
+/-- **The bridge**: Schaefer extraction for all templates implies `¬ PEqNP`. -/
+theorem not_pEqNP_of_schaeferExtraction (h : SchaeferExtraction) : ¬ PEqNP :=
+  atomExtraction_iff_not_pEqNP.1 (atomExtraction_of_schaeferExtraction h)
+
+/-- **The distinguishing feature, in one statement**: the Schaefer operations of the three
+controls are exactly majority, `∧`, minority; positive 1-in-3-SAT has none; and extraction for positive 1-in-3-SAT is
+equivalent to `¬ PEqNP`. -/
+theorem distinguishing :
+    schaeferOps twoSATΓ = [.maj] ∧ schaeferOps hornΓ = [.and] ∧
+      schaeferOps xorΓ = [.minority] ∧ schaeferOps atomΓ = [] ∧
+      (AtomExtraction ↔ ¬ PEqNP) :=
+  ⟨schaeferOps_twoSATΓ, schaeferOps_hornΓ, schaeferOps_xorΓ, schaeferOps_atomΓ,
+    atomExtraction_iff_not_pEqNP⟩
+
+end
+
+end PNP.Machine.Schaefer
+end
+
+/-! ## Source file `CobhamLean/Machine/BoolLP/Relaxation.lean` (module `CobhamLean.Machine.BoolLP.Relaxation`). -/
+
+section
+/-!
+# The basic LP and affine relaxations of a Boolean CSP instance
+
+Instances are those of `Machine/Schaefer/CSP.lean`: a vendored CNF `f` with `IsInstance Γ f`,
+each clause `c` a constraint on the relation `Γ[relIdx c]` with argument variables `scope c`.
+
+* **BLP** (`IsBLPSolution`): for every variable `x` a probability distribution `μ x` on `Bool`,
+  and for every constraint `c` a rational probability distribution `w c` on the tuples of length
+  `arity` that lies on the allowed tuples of its relation, with the marginal of `w c` at
+  position `i` equal to `μ` of the `i`-th argument variable.
+* **AIP** (`IsAIPSolution`): the same equalities over `ℤ`, with no sign condition: an integer
+  affine combination (weights summing to `1`) of the allowed tuples of each constraint, with
+  consistent integer marginals `ν`.
+* **BLP+AIP** (`LPAffineAccepts`): a BLP solution `(w, μ)` and an AIP solution `(z, ν)` with the
+  support of `(z, ν)` inside the support of `(w, μ)`.
+
+**Relation to Brakensiek–Guruswami–Wrochna–Živný** (SIAM J. Comput. 49 (2020), *The power of
+the combined basic LP and affine relaxation for promise CSPs*, Section 3, the algorithm
+BLP+AIP). Their algorithm computes a relative-interior point `p` of the BLP polytope and accepts
+iff BLP is feasible and AIP has a solution supported inside `supp p`. Since the support of a
+relative-interior point is the union of the supports of all BLP solutions, and any one BLP
+solution has support inside it, the condition is equivalent to the existential form used here
+(*existential support form*): some BLP solution and some AIP solution with
+`supp (z, ν) ⊆ supp (w, μ)`. This equivalence (convexity of the BLP polytope) is cited, not
+formalized. Two further conventions, both harmless for existence: a constraint is indexed by the
+clause itself, so repeated identical clauses share their weights (copying the weights of the
+first occurrence turns any per-occurrence solution into one of this form); and the weights `w c t`,
+`z c t` at tuples `t` outside `boolLists arity` are not read by the equations, and the support
+condition is asked for every `t` (setting them to `0` gives it).
+
+The weight families are total functions (`ℕ → Bool → ℚ` for the variables); a variable that
+occurs in no constraint is constrained only by `μ x false + μ x true = 1`.
+-/
+
+namespace PNP.Machine.BoolLP
+
+open Complexity Complexity.SAT PNP.Machine PNP.Machine.Schaefer
+
+/-! ### Sums over the tuples of a given length -/
+
+/-- The sum of `w` over all tuples of length `k`. -/
+def total {α : Type} [AddCommMonoid α] (k : ℕ) (w : List Bool → α) : α :=
+  ((boolLists k).map w).sum
+
+/-- The marginal of `w` at position `i` and value `b`: the sum of `w` over the tuples of length
+`k` whose `i`-th entry is `b`. -/
+def marg {α : Type} [AddCommMonoid α] (k : ℕ) (w : List Bool → α) (i : ℕ) (b : Bool) : α :=
+  (((boolLists k).filter fun t => t.getD i false == b).map w).sum
+
+/-! ### The local conditions on one constraint -/
+
+/-- BLP on one constraint of relation `R` with argument variables `vars`: `w` is a probability
+distribution on the allowed tuples of `R` whose marginals are given by `μ`. -/
+def BLPLocal (R : BRel) (vars : List ℕ) (w : List Bool → ℚ) (μ : ℕ → Bool → ℚ) : Prop :=
+  (∀ t ∈ boolLists R.arity, 0 ≤ w t) ∧
+    (∀ t ∈ boolLists R.arity, R.eval t = false → w t = 0) ∧
+    total R.arity w = 1 ∧
+    ∀ i < R.arity, ∀ b, marg R.arity w i b = μ (vars.getD i 0) b
+
+/-- AIP on one constraint: `z` is an integer affine combination (weights summing to `1`, no
+sign condition) of the allowed tuples of `R` whose marginals are given by `ν`. -/
+def AIPLocal (R : BRel) (vars : List ℕ) (z : List Bool → ℤ) (ν : ℕ → Bool → ℤ) : Prop :=
+  (∀ t ∈ boolLists R.arity, R.eval t = false → z t = 0) ∧
+    total R.arity z = 1 ∧
+    ∀ i < R.arity, ∀ b, marg R.arity z i b = ν (vars.getD i 0) b
+
+/-! ### The relaxations of an instance -/
+
+/-- A solution of the basic LP relaxation of the instance `f` of `CSP Γ`. -/
+def IsBLPSolution (Γ : Template) (f : CNF) (w : Clause → List Bool → ℚ) (μ : ℕ → Bool → ℚ) :
+    Prop :=
+  (∀ x b, 0 ≤ μ x b) ∧ (∀ x, μ x false + μ x true = 1) ∧
+    ∀ c ∈ f, ∃ R, Γ[relIdx c]? = some R ∧ BLPLocal R (scope c) (w c) μ
+
+/-- A solution of the affine integer relaxation of the instance `f` of `CSP Γ`. -/
+def IsAIPSolution (Γ : Template) (f : CNF) (z : Clause → List Bool → ℤ) (ν : ℕ → Bool → ℤ) :
+    Prop :=
+  (∀ x, ν x false + ν x true = 1) ∧
+    ∀ c ∈ f, ∃ R, Γ[relIdx c]? = some R ∧ AIPLocal R (scope c) (z c) ν
+
+/-- The support of the AIP solution `(z, ν)` lies inside the support of the BLP solution
+`(w, μ)`. -/
+def SupportIn (f : CNF) (z : Clause → List Bool → ℤ) (ν : ℕ → Bool → ℤ)
+    (w : Clause → List Bool → ℚ) (μ : ℕ → Bool → ℚ) : Prop :=
+  (∀ x b, ν x b ≠ 0 → 0 < μ x b) ∧ ∀ c ∈ f, ∀ t, z c t ≠ 0 → 0 < w c t
+
+/-- BLP is feasible on `f`. -/
+def BLPFeasible (Γ : Template) (f : CNF) : Prop := ∃ w μ, IsBLPSolution Γ f w μ
+
+/-- AIP is feasible on `f`. -/
+def AIPFeasible (Γ : Template) (f : CNF) : Prop := ∃ z ν, IsAIPSolution Γ f z ν
+
+/-- **BLP+AIP accepts `f`** (existential support form of BGWZ 2020, see the module docstring):
+a BLP solution and an AIP solution with the AIP support inside the BLP support. -/
+def LPAffineAccepts (Γ : Template) (f : CNF) : Prop :=
+  ∃ w μ z ν, IsBLPSolution Γ f w μ ∧ IsAIPSolution Γ f z ν ∧ SupportIn f z ν w μ
+
+/-- **BLP+AIP solves `CSP Γ`**: on every instance it accepts exactly the satisfiable ones. -/
+def LPAffineSolves (Γ : Template) : Prop :=
+  ∀ f, IsInstance Γ f → (LPAffineAccepts Γ f ↔ CSPSatisfiable Γ f)
+
+theorem LPAffineAccepts.blpFeasible {Γ : Template} {f : CNF} (h : LPAffineAccepts Γ f) :
+    BLPFeasible Γ f := by
+  obtain ⟨w, μ, -, -, hw, -, -⟩ := h
+  exact ⟨w, μ, hw⟩
+
+theorem LPAffineAccepts.aipFeasible {Γ : Template} {f : CNF} (h : LPAffineAccepts Γ f) :
+    AIPFeasible Γ f := by
+  obtain ⟨-, -, z, ν, -, hz, -⟩ := h
+  exact ⟨z, ν, hz⟩
+
+/-! ### Soundness: a satisfying assignment gives point masses -/
+
+theorem boolLists_nodup : ∀ k, (boolLists k).Nodup
+  | 0 => by simp [boolLists]
+  | k + 1 => by
+    rw [boolLists, List.nodup_flatMap]
+    refine ⟨fun t _ => by simp, (boolLists_nodup k).pairwise_of_forall_ne fun a _ b _ hab => ?_⟩
+    simp [Ne.symm hab]
+
+/-- The sum of a point mass over a duplicate-free list. -/
+theorem sum_map_point {α : Type} [AddCommMonoid α] {l : List (List Bool)} (hl : l.Nodup)
+    (s : List Bool) (v : α) :
+    (l.map fun t => if t = s then v else 0).sum = if s ∈ l then v else 0 := by
+  rw [← List.sum_toFinset _ hl, Finset.sum_ite_eq']
+  simp
+
+/-- The point mass at `s` as a weight function. -/
+def point {α : Type} [Zero α] [One α] (s : List Bool) : List Bool → α :=
+  fun t => if t = s then 1 else 0
+
+theorem total_point {α : Type} [AddCommMonoid α] [One α] {k : ℕ} {s : List Bool}
+    (hs : s.length = k) : total k (point s : List Bool → α) = 1 := by
+  unfold total point
+  rw [sum_map_point (boolLists_nodup k)]
+  simp [mem_boolLists.2 hs]
+
+theorem marg_point {α : Type} [AddCommMonoid α] [One α] {k : ℕ} {s : List Bool}
+    (hs : s.length = k) (i : ℕ) (b : Bool) :
+    marg k (point s : List Bool → α) i b = if s.getD i false = b then 1 else 0 := by
+  unfold marg point
+  rw [sum_map_point ((boolLists_nodup k).filter _)]
+  simp [List.mem_filter, mem_boolLists.2 hs]
+
+/-- **Soundness of BLP+AIP**: a satisfiable instance is accepted (point masses at a satisfying
+assignment). -/
+theorem lpAffineAccepts_of_satisfiable {Γ : Template} {f : CNF} (hI : IsInstance Γ f)
+    (hs : CSPSatisfiable Γ f) : LPAffineAccepts Γ f := by
+  obtain ⟨a, ha⟩ := hs
+  have key : ∀ c ∈ f, ∃ R, Γ[relIdx c]? = some R ∧ ((scope c).map a).length = R.arity ∧
+      R.eval ((scope c).map a) = true := by
+    intro c hc
+    obtain ⟨R, hR, hlen, -, -⟩ := hI c hc
+    obtain ⟨R', hR', he⟩ := ha c hc
+    rw [hR] at hR'
+    cases hR'
+    exact ⟨R, hR, by simpa using hlen, he⟩
+  have hget : ∀ c ∈ f, ∀ R : BRel, ((scope c).map a).length = R.arity → ∀ i < R.arity, ∀ b,
+      ((((scope c).map a).getD i false = b) ↔ (a ((scope c).getD i 0) = b)) := by
+    intro c _ R hlen i hi b
+    have hi' : i < (scope c).length := by rw [List.length_map] at hlen; omega
+    simp [List.getD_eq_getElem?_getD, List.getElem?_map, List.getElem?_eq_getElem hi']
+  refine ⟨fun c => point ((scope c).map a), fun x b => if a x = b then 1 else 0,
+    fun c => point ((scope c).map a), fun x b => if a x = b then 1 else 0, ⟨?_, ?_, ?_⟩,
+    ⟨?_, ?_⟩, ?_, ?_⟩
+  · intro x b; show (0 : ℚ) ≤ if a x = b then 1 else 0; split_ifs <;> norm_num
+  · intro x; show ((if a x = false then 1 else 0) + if a x = true then 1 else 0) = _
+    cases a x <;> simp
+  · intro c hc
+    obtain ⟨R, hR, hlen, he⟩ := key c hc
+    refine ⟨R, hR, fun t _ => ?_, fun t _ ht => ?_, total_point hlen, fun i hi b => ?_⟩
+    · simp only [point]; split_ifs <;> norm_num
+    · simp only [point]; split_ifs with h
+      · rw [h, he] at ht; exact absurd ht (by simp)
+      · rfl
+    · rw [marg_point hlen]
+      simp only [hget c hc R hlen i hi b]
+  · intro x; show ((if a x = false then 1 else 0) + if a x = true then 1 else 0) = _
+    cases a x <;> simp
+  · intro c hc
+    obtain ⟨R, hR, hlen, he⟩ := key c hc
+    refine ⟨R, hR, fun t _ ht => ?_, total_point hlen, fun i hi b => ?_⟩
+    · simp only [point]; split_ifs with h
+      · rw [h, he] at ht; exact absurd ht (by simp)
+      · rfl
+    · rw [marg_point hlen]
+      simp only [hget c hc R hlen i hi b]
+  · intro x b h; simp only at h ⊢; split_ifs at h ⊢ <;> simp_all
+  · intro c _ t h; simp only [point] at h ⊢; split_ifs at h ⊢ <;> simp_all
+
+/-- Under `LPAffineSolves`, only the completeness direction is in question: soundness always
+holds. -/
+theorem lpAffineSolves_iff (Γ : Template) :
+    LPAffineSolves Γ ↔ ∀ f, IsInstance Γ f → LPAffineAccepts Γ f → CSPSatisfiable Γ f :=
+  ⟨fun h f hI ha => (h f hI).1 ha,
+    fun h f hI => ⟨h f hI, lpAffineAccepts_of_satisfiable hI⟩⟩
+
+end PNP.Machine.BoolLP
+end
+
+/-! ## Source file `CobhamLean/Machine/BoolLP/Atom.lean` (module `CobhamLean.Machine.BoolLP.Atom`). -/
+
+section
+/-!
+# BLP+AIP fails on positive 1-in-3-SAT: an explicit certificate
+
+The instance `prism6` of positive 1-in-3 on six variables,
+`(0,1,2) (0,1,3) (0,2,3) (0,4,5) (1,2,4)`
+is
+
+* unsatisfiable (`not_cspSatisfiable_prism6`, by `decide` over the `2⁶` assignments of the six
+  variables);
+* BLP-feasible with full support: every constraint uniform (`1/3`) on `{100, 010, 001}`, every
+  variable `μ x = (2/3, 1/3)` (`isBLPSolution_prism6`);
+* AIP-feasible: `ν x true = xval x` with `xval = (−1, 1, 1, 1, −1, 3)`, `ν x false = 1 − xval x`,
+  and on a constraint with arguments `(u, v, w)` the weights `xval u, xval v, xval w` on
+  `100, 010, 001` (`isAIPSolution_prism6`); each constraint sums to `1` because
+  `xval u + xval v + xval w = 1` on all five constraints (`decide`).
+
+The AIP support lies inside the BLP support since the BLP solution has full support on the
+allowed tuples and on the variable values. Hence `lpAffineAccepts_prism6` and
+`lpAffine_fails_atom : ¬ LPAffineSolves atomΓ`.
+-/
+
+namespace PNP.Machine.BoolLP
+
+open Complexity Complexity.SAT PNP.Machine PNP.Machine.Schaefer PNP.Machine.Atom
+
+/-- The six-variable certificate instance. -/
+def prism6 : CNF :=
+  [[P 0, P 1, P 2], [P 0, P 1, P 3], [P 0, P 2, P 3], [P 0, P 4, P 5], [P 1, P 2, P 4]]
+
+theorem boolLists_three : boolLists 3 =
+    [[false, false, false], [true, false, false], [false, true, false], [true, true, false],
+      [false, false, true], [true, false, true], [false, true, true], [true, true, true]] := rfl
+
+theorem isInstance_prism6 : IsInstance atomΓ prism6 := by
+  intro c hc
+  rw [constraintWF_atomΓ_iff]
+  simp only [prism6, List.mem_cons, List.not_mem_nil, or_false] at hc
+  rcases hc with rfl | rfl | rfl | rfl | rfl <;> decide
+
+theorem not_cspSatisfiable_prism6 : ¬ CSPSatisfiable atomΓ prism6 := by
+  rintro ⟨a, ha⟩
+  have h : ∀ c ∈ prism6, ExactlyOne a c := fun c hc =>
+    (constraintHolds_atomΓ_iff a ((constraintWF_atomΓ_iff c).1 (isInstance_prism6 c hc)).1
+      ((constraintWF_atomΓ_iff c).1 (isInstance_prism6 c hc)).2.2).1 (ha c hc)
+  simp only [prism6, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq,
+    exactlyOne_pos] at h
+  revert h
+  generalize a 0 = a0
+  generalize a 1 = a1
+  generalize a 2 = a2
+  generalize a 3 = a3
+  generalize a 4 = a4
+  generalize a 5 = a5
+  revert a0 a1 a2 a3 a4 a5
+  decide
+
+/-! ### The BLP part: the uniform point -/
+
+/-- Uniform weight `1/3` on the three allowed tuples. -/
+def wUnif : List Bool → ℚ := fun t => if atomRel.eval t then 1 / 3 else 0
+
+/-- `μ x = (2/3, 1/3)` for every variable. -/
+def μUnif : ℕ → Bool → ℚ := fun _ b => if b then 1 / 3 else 2 / 3
+
+/-- The truth table of positive 1-in-3-SAT on the eight tuples. -/
+theorem atomRel_evals :
+    atomRel.eval [false, false, false] = false ∧ atomRel.eval [true, false, false] = true ∧
+      atomRel.eval [false, true, false] = true ∧ atomRel.eval [true, true, false] = false ∧
+      atomRel.eval [false, false, true] = true ∧ atomRel.eval [true, false, true] = false ∧
+      atomRel.eval [false, true, true] = false ∧ atomRel.eval [true, true, true] = false := by
+  decide
+
+theorem atomRel_arity : atomRel.arity = 3 := rfl
+
+theorem blpLocal_unif (vars : List ℕ) : BLPLocal atomRel vars wUnif μUnif := by
+  obtain ⟨e0, e1, e2, e3, e4, e5, e6, e7⟩ := atomRel_evals
+  refine ⟨fun t ht => ?_, fun t _ ht => ?_, ?_, fun i hi b => ?_⟩
+  · simp only [wUnif]; split_ifs <;> norm_num
+  · simp [wUnif, ht]
+  · simp only [total, atomRel_arity, boolLists_three]
+    simp [wUnif, e0, e1, e2, e3, e4, e5, e6, e7]
+    norm_num
+  · have hi : i < 3 := hi
+    interval_cases i <;> cases b <;>
+      · simp only [marg, atomRel_arity, boolLists_three]
+        simp [wUnif, μUnif, e0, e1, e2, e3, e4, e5, e6, e7]
+        try norm_num
+
+/-! ### The AIP part: the integer point `(−1, 1, 1, 1, −1, 3)` -/
+
+/-- The integer values of the AIP certificate on the variables. -/
+def xval : ℕ → ℤ
+  | 0 => -1
+  | 1 => 1
+  | 2 => 1
+  | 3 => 1
+  | 4 => -1
+  | 5 => 3
+  | _ => 0
+
+/-- `ν x = (1 − xval x, xval x)`. -/
+def νCert : ℕ → Bool → ℤ := fun x b => if b then xval x else 1 - xval x
+
+/-- On a constraint with arguments `vars = [u, v, w]`: the weights `xval u, xval v, xval w` on
+`100, 010, 001`. -/
+def zCert (vars : List ℕ) : List Bool → ℤ := fun t =>
+  if t = [true, false, false] then xval (vars.getD 0 0)
+  else if t = [false, true, false] then xval (vars.getD 1 0)
+  else if t = [false, false, true] then xval (vars.getD 2 0) else 0
+
+theorem aipLocal_cert (u v w : ℕ) (h : xval u + xval v + xval w = 1) :
+    AIPLocal atomRel [u, v, w] (zCert [u, v, w]) νCert := by
+  obtain ⟨e0, e1, e2, e3, e4, e5, e6, e7⟩ := atomRel_evals
+  refine ⟨fun t ht he => ?_, ?_, fun i hi b => ?_⟩
+  · simp only [atomRel_arity, boolLists_three, List.mem_cons, List.not_mem_nil,
+      or_false] at ht
+    rcases ht with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      simp_all [zCert]
+  · simp only [total, atomRel, boolLists_three]
+    simp [zCert]
+    omega
+  · have hi : i < 3 := hi
+    interval_cases i <;> cases b <;>
+      · simp only [marg, atomRel, boolLists_three]
+        simp [zCert, νCert]
+        try omega
+
+theorem scope_pos (x y z : ℕ) : scope [P x, P y, P z] = [x, y, z] := by
+  rw [scope, (relIdx_body_of_pos (c := [P x, P y, P z]) (by simp)).2]
+  rfl
+
+theorem relIdx_pos (x y z : ℕ) : relIdx [P x, P y, P z] = 0 :=
+  (relIdx_body_of_pos (c := [P x, P y, P z]) (by simp)).1
+
+/-- The AIP weights of the certificate, per clause. -/
+def zPrism (c : Clause) : List Bool → ℤ := zCert (scope c)
+
+theorem isBLPSolution_prism6 :
+    IsBLPSolution atomΓ prism6 (fun _ => wUnif) μUnif := by
+  refine ⟨fun x b => ?_, fun x => ?_, fun c hc => ?_⟩
+  · simp only [μUnif]; split_ifs <;> norm_num
+  · simp only [μUnif]; norm_num
+  · simp only [prism6, List.mem_cons, List.not_mem_nil, or_false] at hc
+    rcases hc with rfl | rfl | rfl | rfl | rfl <;>
+      exact ⟨atomRel, by rw [relIdx_pos]; rfl, blpLocal_unif _⟩
+
+theorem isAIPSolution_prism6 : IsAIPSolution atomΓ prism6 zPrism νCert := by
+  refine ⟨fun x => ?_, fun c hc => ?_⟩
+  · simp only [νCert]; simp
+  · simp only [prism6, List.mem_cons, List.not_mem_nil, or_false] at hc
+    rcases hc with rfl | rfl | rfl | rfl | rfl <;>
+      exact ⟨atomRel, by rw [relIdx_pos]; rfl, by
+        rw [zPrism, scope_pos]; exact aipLocal_cert _ _ _ (by decide)⟩
+
+theorem supportIn_prism6 : SupportIn prism6 zPrism νCert (fun _ => wUnif) μUnif := by
+  obtain ⟨-, e1, e2, -, e4, -, -, -⟩ := atomRel_evals
+  refine ⟨fun x b _ => ?_, fun c _ t ht => ?_⟩
+  · simp only [μUnif]; split_ifs <;> norm_num
+  · simp only [zPrism, zCert] at ht
+    simp only [wUnif]
+    split_ifs at ht with h1 h2 h3 <;> first
+      | exact absurd rfl ht
+      | (subst_vars; simp only [e1, e2, e4, ite_true]; norm_num)
+
+/-- **BLP+AIP accepts the unsatisfiable instance `prism6`.** -/
+theorem lpAffineAccepts_prism6 : LPAffineAccepts atomΓ prism6 :=
+  ⟨_, _, _, _, isBLPSolution_prism6, isAIPSolution_prism6, supportIn_prism6⟩
+
+/-- **BLP+AIP does not solve positive 1-in-3-SAT.** -/
+theorem lpAffine_fails_atom : ¬ LPAffineSolves atomΓ := fun h =>
+  not_cspSatisfiable_prism6 ((h prism6 isInstance_prism6).1 lpAffineAccepts_prism6)
+
+end PNP.Machine.BoolLP
+end
+
+/-! ## Source file `CobhamLean/Machine/BoolLP.lean` (module `CobhamLean.Machine.BoolLP`). -/
+
+section
+/-!
+# The LP + affine limit of Boolean CSPs
+
+This file states the combined basic LP and
+affine relaxation BLP+AIP of Brakensiek–Guruswami–Wrochna–Živný, and the statement that every
+Boolean template whose CSP is a Cobham program is solved by it.
+
+* B1 (`Machine/BoolLP/Relaxation.lean`): `IsBLPSolution`, `IsAIPSolution`, `SupportIn`,
+  `LPAffineAccepts` (existential support form of BGWZ, see that file), `LPAffineSolves Γ`;
+  soundness `lpAffineAccepts_of_satisfiable`.
+* B2 (`Machine/BoolLP/Atom.lean`): the six-variable certificate `prism6`, unsatisfiable and
+  accepted; `lpAffine_fails_atom : ¬ LPAffineSolves atomΓ`.
+* B3 (here): `BGWZCorollary`, the cited statement that BLP+AIP solves every Schaefer-tractable
+  Boolean template, as a labelled hypothesis structure; `lpAffineSolves_controls` from it.
+* B4 (here): `BooleanLPLimit`; `not_pEqNP_of_booleanLPLimit` (proved, unconditional);
+  `atomExtraction_of_booleanLPLimit` (proved, unconditional);
+  `booleanLPLimit_of_schaeferExtraction` and `booleanLPLimit_iff_not_pEqNP` (under the cited
+  hypotheses).
+
+**Why this form.** The right-hand side of `BooleanLPLimit` is one fixed, concrete
+procedure (BLP+AIP), not a class of programs; showing that BLP+AIP fails on a template needs
+only a finite certificate, as for positive 1-in-3-SAT (`lpAffine_fails_atom`). A counterexample to the limit
+itself would also need a Cobham program for that template's CSP.
+
+**Plainly**: `BooleanLPLimit ↔ ¬ PEqNP`. `⇒` is `not_pEqNP_of_booleanLPLimit` (proved). `⇐`
+needs Schaefer's hardness half and the BGWZ corollary, both cited, not formalized
+(`booleanLPLimit_iff_not_pEqNP` takes them as hypotheses). Neither `PEqNP` nor its negation is
+asserted. Every relation of a `Template` has arity at most `3` by construction (`BRel.arity_le`).
+-/
+
+namespace PNP.Machine.BoolLP
+
+open Complexity PNP.Machine PNP.Machine.CobhamFP PNP.Machine.Schaefer PNP.Machine.Atom
+
+/-! ### B3: the cited tractable side -/
+
+/-- **Hypothesis (B3), cited, not formalized: BLP+AIP solves every Schaefer-tractable Boolean
+template.**
+
+Source: Brakensiek–Guruswami–Wrochna–Živný, *The power of the combined basic LP and affine
+relaxation for promise CSPs*, SIAM J. Comput. 49(6) (2020), arXiv:1907.04383v3, Theorem
+`thm:char`: BLP+AIP solves (the decision version of) `CSP(Γ)` iff `Γ` has block-symmetric
+polymorphisms of arbitrarily high width (for every `L`, a `(2L+1)`-ary one symmetric in two
+blocks of sizes `L + 1` and `L`). Each of the six Schaefer operations gives such a family by
+symmetric functions of every odd arity: the constants, `n`-ary `∧` and `∨`, `n`-ary majority
+(for odd `n`, preserving every relation preserved by ternary majority) and `n`-ary parity. The
+passage from the six operations to these families is the standard derivation (not formalized),
+and the transfer to the distinct-variable convention of `CSP` and to the existential support
+form of `LPAffineAccepts` is not checked here beyond the module docstrings. -/
+structure BGWZCorollary : Prop where
+  /-- BLP+AIP solves every template with a Schaefer polymorphism. -/
+  solves : ∀ Γ : Template, SchaeferTractable Γ → LPAffineSolves Γ
+
+/-- Under the cited corollary, BLP+AIP solves the three controls (2-SAT, Horn, XOR). -/
+theorem lpAffineSolves_controls (h : BGWZCorollary) :
+    ∀ Γ ∈ controlTemplates, LPAffineSolves Γ :=
+  fun _ hΓ => h.solves _ (schaeferTractable_of_mem_controlTemplates hΓ)
+
+/-! ### B4: the LP limit and the bridge -/
+
+/-- **The Boolean LP limit**: every Boolean template (arity `≤ 3`) whose CSP indicator is a
+class (Cobham) program is solved by BLP+AIP. -/
+def BooleanLPLimit : Prop :=
+  ∀ Γ : Template, Cobham (indicator (CSP Γ)) → LPAffineSolves Γ
+
+/-- Under the LP limit positive 1-in-3-SAT indicator is not a Cobham program. -/
+theorem not_cobham_atom_of_booleanLPLimit (h : BooleanLPLimit) :
+    ¬ Cobham (indicator OneInThreeSAT) := fun hc =>
+  lpAffine_fails_atom (h atomΓ (csp_atomΓ ▸ hc))
+
+/-- **B4 (i), the bridge**: the Boolean LP limit implies `¬ PEqNP` (via `lpAffine_fails_atom`,
+`csp_atomΓ` and the NP-completeness of positive 1-in-3-SAT, `oneInThreeSAT_np_complete`). -/
+theorem not_pEqNP_of_booleanLPLimit (h : BooleanLPLimit) : ¬ PEqNP := fun hP =>
+  not_cobham_atom_of_booleanLPLimit h (cobham_oneInThree_iff_pEqNP.2 hP)
+
+/-- **B4 (ii), relation to Schaefer extraction, atom form**: the LP limit gives positive 1-in-3-SAT case of
+`SchaeferExtraction` (`AtomExtraction`, `Machine/Schaefer.lean`). No hypothesis is needed: the
+LP limit already refutes a Cobham program for positive 1-in-3-SAT. -/
+theorem atomExtraction_of_booleanLPLimit (h : BooleanLPLimit) : AtomExtraction :=
+  atomExtraction_iff_not_cobham.2 (not_cobham_atom_of_booleanLPLimit h)
+
+/-- **B4 (ii), relation to Schaefer extraction, all templates**: under the cited BGWZ corollary,
+Schaefer extraction implies the LP limit (a Cobham program forces a Schaefer polymorphism, which
+BLP+AIP exploits). -/
+theorem booleanLPLimit_of_schaeferExtraction (hB : BGWZCorollary) (h : SchaeferExtraction) :
+    BooleanLPLimit :=
+  fun Γ hc => hB.solves Γ (h Γ hc)
+
+/-- **Hypothesis, cited, not formalized: Schaefer's hardness half under `¬ PEqNP`.** Schaefer,
+*The complexity of satisfiability problems*, STOC 1978, Theorem 2.1 (polymorphism form:
+Jeavons–Cohen–Gyssens, J. ACM 44 (1997)): a template with none of the six operations has an
+NP-complete `CSP`, so under `¬ PEqNP` its indicator is not a Cobham program; with the
+distinct-variable convention of `CSP` this is checked only for positive 1-in-3-SAT (`csp_atomΓ`). -/
+def SchaeferHardness : Prop := ¬ PEqNP → SchaeferExtraction
+
+/-- **The LP limit is equivalent to `¬ PEqNP`**, under the two cited hypotheses (needed only
+for `⇐`). -/
+theorem booleanLPLimit_iff_not_pEqNP (hB : BGWZCorollary) (hS : SchaeferHardness) :
+    BooleanLPLimit ↔ ¬ PEqNP :=
+  ⟨not_pEqNP_of_booleanLPLimit, fun h => booleanLPLimit_of_schaeferExtraction hB (hS h)⟩
+
+/-- The LP limit holds on positive 1-in-3-SAT template iff positive 1-in-3-SAT indicator is not a Cobham program. -/
+theorem booleanLPLimit_atom_iff :
+    (Cobham (indicator (CSP atomΓ)) → LPAffineSolves atomΓ) ↔ ¬ PEqNP := by
+  rw [csp_atomΓ]
+  exact ⟨fun h hP => lpAffine_fails_atom (h (cobham_oneInThree_iff_pEqNP.2 hP)),
+    fun h hc => absurd (cobham_oneInThree_iff_pEqNP.1 hc) h⟩
+
+end PNP.Machine.BoolLP
+end
+
+/-! ## Source file `CobhamLean/Machine/BoolLP/Controls.lean` (module `CobhamLean.Machine.BoolLP.Controls`). -/
+
+section
+/-!
+# BLP+AIP solves Horn and XOR: proofs replacing two cases of the cited corollary
+
+The cited hypothesis `BGWZCorollary` (`Machine/BoolLP.lean`) is used by
+`lpAffineSolves_controls` only on the three controls 2-SAT, Horn and XOR. Two of them are proved
+here.
+
+* **`∧`-closed templates (Horn)**, `lpAffineSolves_of_pol_and`: round a BLP solution `(w, μ)` by
+  `a x = true ↔ μ x false = 0`. On a constraint, every tuple in the support of `w` is allowed;
+  for each argument position `i` with `μ false > 0` some support tuple has `false` at `i`, and
+  every support tuple has `true` at the positions with `μ false = 0`. The coordinatewise `∧` of
+  at most three such tuples (arity `≤ 3`) is the rounded tuple, and it is allowed by closure
+  under `∧`. Only the BLP part is used. `lpAffineSolves_horn` is the case `hornΓ`.
+* **XOR**, `lpAffineSolves_xor`: round an AIP solution `(z, ν)` by `a x = true ↔ ν x true` odd.
+  This is well defined from the integer marginal of the value `true` alone. On a parity
+  constraint the weights `z` vanish off the allowed tuples and sum to `1`, and the sum of the
+  marginals `ν · true` over the arguments is `total + 2 · (…)` or `2 · (…)`, which gives the
+  parity of the rounded tuple (checked relation by relation). Only the AIP part is used.
+
+`BGWZControls` collects what remains of the corollary for the controls: the 2-SAT field only.
+`lpAffineSolves_controls_of_twoSAT` gives all three controls from it.
+-/
+
+namespace PNP.Machine.BoolLP
+
+open Complexity Complexity.SAT PNP.Machine PNP.Machine.Schaefer
+
+/-! ### Lists of bits -/
+
+theorem length_map3 (op : Bool → Bool → Bool → Bool) :
+    ∀ l₁ l₂ l₃ : List Bool, (map3 op l₁ l₂ l₃).length = min l₁.length (min l₂.length l₃.length)
+  | a :: l₁, b :: l₂, c :: l₃ => by
+    simp only [map3, List.length_cons, length_map3 op l₁ l₂ l₃]; omega
+  | [], _, _ => by simp [map3]
+  | _ :: _, [], _ => by simp [map3]
+  | _ :: _, _ :: _, [] => by simp [map3]
+
+theorem getD_map3 (op : Bool → Bool → Bool → Bool) :
+    ∀ (l₁ l₂ l₃ : List Bool) (i : ℕ), i < l₁.length → i < l₂.length → i < l₃.length →
+      (map3 op l₁ l₂ l₃).getD i false =
+        op (l₁.getD i false) (l₂.getD i false) (l₃.getD i false)
+  | a :: l₁, b :: l₂, c :: l₃, 0, _, _, _ => rfl
+  | a :: l₁, b :: l₂, c :: l₃, i + 1, h₁, h₂, h₃ => by
+    simp only [List.length_cons] at h₁ h₂ h₃
+    exact getD_map3 op l₁ l₂ l₃ i (by omega) (by omega) (by omega)
+  | [], _, _, _, h, _, _ => absurd h (by simp)
+  | _ :: _, [], _, _, _, h, _ => absurd h (by simp)
+  | _ :: _, _ :: _, [], _, _, _, h => absurd h (by simp)
+
+theorem eq_of_getD {l₁ l₂ : List Bool} (hl : l₁.length = l₂.length)
+    (h : ∀ i < l₁.length, l₁.getD i false = l₂.getD i false) : l₁ = l₂ := by
+  refine List.ext_getElem hl fun i h₁ h₂ => ?_
+  have := h i h₁
+  rwa [List.getD_eq_getElem _ _ h₁, List.getD_eq_getElem _ _ h₂] at this
+
+theorem getD_map_of_lt {vars : List ℕ} (g : ℕ → Bool) {i : ℕ} (hi : i < vars.length) :
+    (vars.map g).getD i false = g (vars.getD i 0) := by
+  rw [List.getD_eq_getElem _ _ (by simpa using hi), List.getD_eq_getElem _ _ hi,
+    List.getElem_map]
+
+theorem exists_ne_zero_of_sum {α : Type} [AddCommMonoid α] {l : List (List Bool)}
+    {w : List Bool → α} (h : (l.map w).sum ≠ 0) : ∃ t ∈ l, w t ≠ 0 := by
+  by_contra hc
+  push Not at hc
+  exact h (List.sum_eq_zero fun x hx => by
+    obtain ⟨t, ht, rfl⟩ := List.mem_map.1 hx
+    exact hc t ht)
+
+theorem eq_zero_of_sum {l : List (List Bool)} {w : List Bool → ℚ}
+    (hnn : ∀ t ∈ l, 0 ≤ w t) (h : (l.map w).sum = 0) : ∀ t ∈ l, w t = 0 := by
+  induction l with
+  | nil => simp
+  | cons s l ih =>
+    simp only [List.map_cons, List.sum_cons] at h
+    have h1 := hnn s (by simp)
+    have h2 : 0 ≤ (l.map w).sum :=
+      List.sum_nonneg fun x hx => by
+        obtain ⟨t, ht, rfl⟩ := List.mem_map.1 hx
+        exact hnn t (by simp [ht])
+    intro t ht
+    rcases List.mem_cons.1 ht with rfl | ht
+    · linarith
+    · exact ih (fun t ht => hnn t (by simp [ht])) (by linarith) t ht
+
+/-! ### `∧`-closed templates: rounding a BLP solution -/
+
+/-- The rounding of a BLP marginal: `true` iff no weight on `false`. -/
+def roundAnd (μ : ℕ → Bool → ℚ) : Assignment := fun x => decide (μ x false = 0)
+
+/-- **Local rounding under `∧`**: on a constraint whose relation is preserved by `∧`, the
+rounded tuple of a BLP solution is allowed. -/
+theorem eval_roundAnd {R : BRel} (hR : Preserves SchaeferOp.and.apply R) {vars : List ℕ}
+    (hlen : vars.length = R.arity) {w : List Bool → ℚ} {μ : ℕ → Bool → ℚ}
+    (h : BLPLocal R vars w μ) : R.eval (vars.map (roundAnd μ)) = true := by
+  obtain ⟨hnn, hzero, htot, hmarg⟩ := h
+  set k := R.arity with hk
+  have hsupp : ∀ t ∈ boolLists k, w t ≠ 0 → R.eval t = true := by
+    intro t ht hw
+    by_contra hc
+    exact hw (hzero t ht (by simpa using hc))
+  obtain ⟨t₀, ht₀, hw₀⟩ := exists_ne_zero_of_sum (w := w) (l := boolLists k)
+    (by rw [← total, htot]; norm_num)
+  -- support tuples are `true` where the marginal of `false` vanishes
+  have htrue : ∀ i < k, μ (vars.getD i 0) false = 0 → ∀ t ∈ boolLists k, w t ≠ 0 →
+      t.getD i false = true := by
+    intro i hi hμ t ht hw
+    by_contra hc
+    have h0 := eq_zero_of_sum (fun s hs => hnn s (List.mem_filter.1 hs).1)
+      ((hmarg i hi false).trans hμ) t (List.mem_filter.2 ⟨ht, by simpa using hc⟩)
+    exact hw h0
+  -- a witness for each position
+  have hwit : ∀ i, ∃ t ∈ boolLists k, w t ≠ 0 ∧
+      (i < k → μ (vars.getD i 0) false ≠ 0 → t.getD i false = false) := by
+    intro i
+    by_cases hc : i < k ∧ μ (vars.getD i 0) false ≠ 0
+    · obtain ⟨t, ht, hw⟩ := exists_ne_zero_of_sum (w := w)
+        (l := (boolLists k).filter fun t => t.getD i false == false)
+        (by rw [← marg, hmarg i hc.1 false]; exact hc.2)
+      obtain ⟨ht, hf⟩ := List.mem_filter.1 ht
+      exact ⟨t, ht, hw, fun _ _ => by simpa using hf⟩
+    · exact ⟨t₀, ht₀, hw₀, fun h1 h2 => absurd ⟨h1, h2⟩ hc⟩
+  choose T hTmem hTw hTf using hwit
+  have hTR : ∀ j, R.eval (T j) = true := fun j => hsupp _ (hTmem j) (hTw j)
+  have hTlen : ∀ j, (T j).length = k := fun j => mem_boolLists.1 (hTmem j)
+  set m₁ := map3 SchaeferOp.and.apply (T 0) (T 1) (T 1) with hm₁
+  set m := map3 SchaeferOp.and.apply m₁ (T 2) (T 2) with hm
+  have hm₁R : R.eval m₁ = true := hR _ _ _ (hTR 0) (hTR 1) (hTR 1)
+  have hmR : R.eval m = true := hR _ _ _ hm₁R (hTR 2) (hTR 2)
+  have hm₁len : m₁.length = k := by rw [hm₁, length_map3]; simp [hTlen]
+  have hmlen : m.length = k := by rw [hm, length_map3]; simp [hTlen, hm₁len]
+  have hmeq : m = vars.map (roundAnd μ) := by
+    refine eq_of_getD (by simp [hmlen, hlen]) fun i hi => ?_
+    rw [hmlen] at hi
+    rw [getD_map_of_lt _ (by omega), hm, getD_map3 _ _ _ _ _ (by omega) (by simp [hTlen]; omega)
+      (by simp [hTlen]; omega), hm₁, getD_map3 _ _ _ _ _ (by simp [hTlen]; omega)
+      (by simp [hTlen]; omega) (by simp [hTlen]; omega)]
+    simp only [SchaeferOp.apply, roundAnd]
+    by_cases hμ : μ (vars.getD i 0) false = 0
+    · rw [htrue i hi hμ _ (hTmem 0) (hTw 0), htrue i hi hμ _ (hTmem 1) (hTw 1),
+        htrue i hi hμ _ (hTmem 2) (hTw 2), hμ]
+      simp
+    · have hk3 : k ≤ 3 := R.arity_le
+      have hi3 : i < 3 := by omega
+      have hf := hTf i hi hμ
+      interval_cases i <;> rw [hf, decide_eq_false hμ] <;> simp
+  rw [← hmeq]
+  exact hmR
+
+/-- **BLP+AIP (already BLP) solves every template preserved by `∧`.** -/
+theorem lpAffineSolves_of_pol_and {Γ : Template} (hΓ : Pol Γ SchaeferOp.and.apply) :
+    LPAffineSolves Γ := by
+  refine (lpAffineSolves_iff Γ).2 fun f hI ⟨w, μ, _, _, hw, _, _⟩ => ⟨roundAnd μ, fun c hc => ?_⟩
+  obtain ⟨R, hR, hloc⟩ := hw.2.2 c hc
+  obtain ⟨R', hR', hlen, -, -⟩ := hI c hc
+  rw [hR] at hR'
+  cases hR'
+  exact ⟨R, hR, eval_roundAnd (hΓ R (List.mem_of_getElem? hR)) hlen hloc⟩
+
+/-- **H1: BLP+AIP solves Horn.** -/
+theorem lpAffineSolves_horn : LPAffineSolves hornΓ := lpAffineSolves_of_pol_and pol_hornΓ_and
+
+/-! ### XOR: rounding an AIP solution mod 2 -/
+
+/-- The rounding of an integer marginal mod `2`: `true` iff the marginal of `true` is odd. -/
+def roundXor (ν : ℕ → Bool → ℤ) : Assignment := fun x => decide (ν x true % 2 = 1)
+
+theorem boolLists_one : boolLists 1 = [[false], [true]] := rfl
+
+theorem boolLists_two : boolLists 2 =
+    [[false, false], [true, false], [false, true], [true, true]] := rfl
+
+theorem roundXor_eq (ν : ℕ → Bool → ℤ) (x : ℕ) :
+    roundXor ν x = decide (ν x true % 2 = 1) := rfl
+
+/-- **Local rounding for XOR**: on a parity constraint, the mod-`2` rounding of an AIP solution
+is allowed. -/
+theorem eval_roundXor {R : BRel} (hR : R ∈ xorΓ) {vars : List ℕ} (hlen : vars.length = R.arity)
+    {z : List Bool → ℤ} {ν : ℕ → Bool → ℤ} (h : AIPLocal R vars z ν) :
+    R.eval (vars.map (roundXor ν)) = true := by
+  obtain ⟨hz, ht, hm⟩ := h
+  simp only [xorΓ, List.mem_cons, List.not_mem_nil, or_false] at hR
+  rcases hR with rfl | rfl | rfl | rfl | rfl | rfl
+  · simp only [show posRel.arity = 1 from rfl] at hz ht hm hlen
+    obtain ⟨u, rfl⟩ := List.length_eq_one_iff.1 hlen
+    have z0 := hz [false] (by decide) (by decide)
+    have ht' : z [false] + z [true] = 1 := by simpa [total, boolLists_one] using ht
+    have m0 := hm 0 (by decide) true
+    simp [marg, boolLists_one] at m0
+    simp only [List.map, posRel_eval, roundXor_eq]
+    simp only [decide_eq_true_eq]; omega
+  · simp only [show negRel.arity = 1 from rfl] at hz ht hm hlen
+    obtain ⟨u, rfl⟩ := List.length_eq_one_iff.1 hlen
+    have z0 := hz [true] (by decide) (by decide)
+    have ht' : z [false] + z [true] = 1 := by simpa [total, boolLists_one] using ht
+    have m0 := hm 0 (by decide) true
+    simp [marg, boolLists_one] at m0
+    simp only [List.map, negRel_eval, roundXor_eq]
+    simp only [Bool.not_eq_true', decide_eq_false_iff_not]; omega
+  · simp only [show eqRel.arity = 2 from rfl] at hz ht hm hlen
+    obtain ⟨u, v, rfl⟩ := List.length_eq_two.1 hlen
+    have z1 := hz [true, false] (by decide) (by decide)
+    have z2 := hz [false, true] (by decide) (by decide)
+    have m0 := hm 0 (by decide) true
+    have m1 := hm 1 (by decide) true
+    simp [marg, boolLists_two] at m0 m1
+    simp only [List.map, eqRel_eval, roundXor_eq]
+    rcases Int.emod_two_eq_zero_or_one (ν u true) with h1 | h1 <;>
+      rcases Int.emod_two_eq_zero_or_one (ν v true) with h2 | h2 <;> simp [h1, h2] <;> omega
+  · simp only [show neqRel.arity = 2 from rfl] at hz ht hm hlen
+    obtain ⟨u, v, rfl⟩ := List.length_eq_two.1 hlen
+    have z0 := hz [false, false] (by decide) (by decide)
+    have z3 := hz [true, true] (by decide) (by decide)
+    have ht' := ht
+    simp [total, boolLists_two] at ht'
+    have m0 := hm 0 (by decide) true
+    have m1 := hm 1 (by decide) true
+    simp [marg, boolLists_two] at m0 m1
+    simp only [List.map, neqRel_eval, roundXor_eq]
+    rcases Int.emod_two_eq_zero_or_one (ν u true) with h1 | h1 <;>
+      rcases Int.emod_two_eq_zero_or_one (ν v true) with h2 | h2 <;> simp [h1, h2] <;> omega
+  · simp only [show xor3EvenRel.arity = 3 from rfl] at hz ht hm hlen
+    obtain ⟨u, v, x, rfl⟩ := List.length_eq_three.1 hlen
+    have z1 := hz [true, false, false] (by decide) (by decide)
+    have z2 := hz [false, true, false] (by decide) (by decide)
+    have z4 := hz [false, false, true] (by decide) (by decide)
+    have z7 := hz [true, true, true] (by decide) (by decide)
+    have m0 := hm 0 (by decide) true
+    have m1 := hm 1 (by decide) true
+    have m2 := hm 2 (by decide) true
+    simp [marg, boolLists_three] at m0 m1 m2
+    simp only [List.map, xor3EvenRel_eval, roundXor_eq]
+    rcases Int.emod_two_eq_zero_or_one (ν u true) with h1 | h1 <;>
+      rcases Int.emod_two_eq_zero_or_one (ν v true) with h2 | h2 <;>
+      rcases Int.emod_two_eq_zero_or_one (ν x true) with h3 | h3 <;> simp [h1, h2, h3] <;> omega
+  · simp only [show xor3OddRel.arity = 3 from rfl] at hz ht hm hlen
+    obtain ⟨u, v, x, rfl⟩ := List.length_eq_three.1 hlen
+    have z0 := hz [false, false, false] (by decide) (by decide)
+    have z3 := hz [true, true, false] (by decide) (by decide)
+    have z5 := hz [true, false, true] (by decide) (by decide)
+    have z6 := hz [false, true, true] (by decide) (by decide)
+    have ht' := ht
+    simp [total, boolLists_three] at ht'
+    have m0 := hm 0 (by decide) true
+    have m1 := hm 1 (by decide) true
+    have m2 := hm 2 (by decide) true
+    simp [marg, boolLists_three] at m0 m1 m2
+    simp only [List.map, xor3OddRel_eval, roundXor_eq]
+    rcases Int.emod_two_eq_zero_or_one (ν u true) with h1 | h1 <;>
+      rcases Int.emod_two_eq_zero_or_one (ν v true) with h2 | h2 <;>
+      rcases Int.emod_two_eq_zero_or_one (ν x true) with h3 | h3 <;> simp [h1, h2, h3] <;> omega
+
+/-- **H2: BLP+AIP (already AIP) solves XOR.** -/
+theorem lpAffineSolves_xor : LPAffineSolves xorΓ := by
+  refine (lpAffineSolves_iff xorΓ).2 fun f hI ⟨_, _, z, ν, _, hz, _⟩ => ⟨roundXor ν, fun c hc => ?_⟩
+  obtain ⟨R, hR, hloc⟩ := hz.2 c hc
+  obtain ⟨R', hR', hlen, -, -⟩ := hI c hc
+  rw [hR] at hR'
+  cases hR'
+  exact ⟨R, hR, eval_roundXor (List.mem_of_getElem? hR) hlen hloc⟩
+
+/-! ### What remains of the cited corollary for the controls -/
+
+/-- **Hypothesis, cited, not formalized: BLP+AIP solves 2-SAT.** The remaining control case of
+`BGWZCorollary` (Brakensiek–Guruswami–Wrochna–Živný, SIAM J. Comput. 49(6) (2020),
+arXiv:1907.04383v3, Theorem `thm:char`, with the block-symmetric majority family). The Horn and
+XOR cases are proved (`lpAffineSolves_horn`, `lpAffineSolves_xor`). -/
+structure BGWZControls : Prop where
+  /-- BLP+AIP solves the 2-SAT template. -/
+  twoSAT : LPAffineSolves twoSATΓ
+
+/-- The cited corollary gives the remaining control field. -/
+theorem BGWZControls.of_bgwzCorollary (h : BGWZCorollary) : BGWZControls :=
+  ⟨h.solves _ schaeferTractable_twoSATΓ⟩
+
+/-- **The Horn and XOR control cases, proved**: BLP+AIP solves `hornΓ` and `xorΓ`. -/
+theorem bgwzCorollary_horn_xor : LPAffineSolves hornΓ ∧ LPAffineSolves xorΓ :=
+  ⟨lpAffineSolves_horn, lpAffineSolves_xor⟩
+
+/-- **The three controls from the 2-SAT field alone** (Horn and XOR proved). -/
+theorem lpAffineSolves_controls_of_twoSAT (h : BGWZControls) :
+    ∀ Γ ∈ controlTemplates, LPAffineSolves Γ := by
+  intro Γ hΓ
+  simp only [controlTemplates, List.mem_cons, List.not_mem_nil, or_false] at hΓ
+  rcases hΓ with rfl | rfl | rfl
+  · exact h.twoSAT
+  · exact lpAffineSolves_horn
+  · exact lpAffineSolves_xor
+
+end PNP.Machine.BoolLP
+end
+
+/-! ## Source file `CobhamLean/Machine/BoolLP/Extraction.lean` (module `CobhamLean.Machine.BoolLP.Extraction`). -/
+
+section
+/-!
+# Extraction for an algorithm class: BLP gives symmetric, AIP gives alternating polymorphisms
+
+If a fixed algorithm class solves `CSP Γ`, then `Γ` has the
+polymorphisms that characterize the class. Unlike extraction for all Cobham programs, this is a
+theorem.
+
+* `PolN m Γ f`: the `m`-ary operation `f` preserves every relation of `Γ` (applied
+  coordinatewise to `m` tuples of the relation). `polN_three_iff` relates it to the ternary
+  `Pol` of `Machine/Schaefer/Template.lean`.
+* `IsSymmetricOp f`: `f` is invariant under every permutation of its arguments.
+* `IsAlternating n f` (Barto–Bulín–Krokhin–Opršal, *Algebraic approach to promise constraint
+  satisfaction*, J. ACM 68 (2021), arXiv:1811.00970v3, Definition before
+  `thm:ip-characterization`): `f` of arity `2n+1` is invariant under the permutations that
+  preserve the parity of positions, and `f(x₁, …, x₂ₙ₋₁, y, y) = f(x₁, …, x₂ₙ₋₁, z, z)`.
+* `BLPSolves Γ`, `AIPSolves Γ`: on every instance, BLP (resp. AIP) feasibility is equivalent to
+  satisfiability (the relaxations of `Machine/BoolLP/Relaxation.lean`).
+
+**Step 1** `blpSolves_imp_symmetric` (the "only if" half of Kun–O'Donnell–Tamaki–Yoshida–Zhou,
+ITCS 2012, Thm 2 (5)⇔(6); BBKO `thm:lp-characterization` for `CSP`):
+`BLPSolves Γ → ∀ m ≥ 1, ∃ f, PolN m Γ f ∧ IsSymmetricOp f`.
+**Step 3** `aipSolves_imp_alternating` (the "only if" half of BBKO `thm:ip-characterization`):
+`AIPSolves Γ → ∀ n, ∃ f, PolN (2n+1) Γ f ∧ IsAlternating n f`.
+**Step 2** `atom_no_symmetric_pol`, `atom_no_alternating_pol` and **Step 4** `lineA_rung_BLP`,
+`lineA_rung_AIP`: positive 1-in-3-SAT has neither a binary symmetric nor a ternary alternating
+polymorphism, so neither BLP nor AIP solves it. This is a second, structural proof, independent
+of the certificate `prism6` of `Machine/BoolLP/Atom.lean`.
+
+**The power instance.** For an arity `m` and a *value* `val : (Fin m → Bool) → ℕ` with
+`val ≤ M` (the number of `1`s for BLP; the alternating count for AIP), `powerInstance Γ m val M`
+has variables `5k + e` (value class `k ≤ M`, copy `e < 5`). For each relation `R = Γ[ρ]` and each
+list of pairwise distinct variables `vars` of length `arity R`, it has the constraint
+`R(vars)` whenever some `m` tuples of `R` (the rows of a matrix) have columns of values
+`vars[j] / 5`. The relaxation is feasible by the (signed) empirical distribution of the rows. A
+satisfying assignment `a` gives `g k :=` the value taken by `a` on at least three of the five
+copies of class `k`, and `f := g ∘ val` is then a polymorphism: for repeated column values the
+three good copies keep the variables of a constraint distinct. The copies are what the
+distinct-variable convention of `CSP` (`Machine/Schaefer/CSP.lean`) requires; the textbook proof
+uses one variable per value class and repeated variables in a constraint.
+-/
+
+namespace PNP.Machine.BoolLP
+
+open Complexity Complexity.SAT PNP.Machine PNP.Machine.Schaefer PNP.Machine.Atom
+
+/-! ### Polymorphisms of arbitrary arity -/
+
+/-- `f` is symmetric: invariant under every permutation of its arguments. -/
+def IsSymmetricOp {m : ℕ} (f : (Fin m → Bool) → Bool) : Prop :=
+  ∀ (σ : Equiv.Perm (Fin m)) (x : Fin m → Bool), f (x ∘ σ) = f x
+
+/-- `x` with its last two entries (positions `2n - 1` and `2n`, 0-indexed) replaced by `y`. -/
+def lastTwo (n : ℕ) (x : Fin (2 * n + 1) → Bool) (y : Bool) : Fin (2 * n + 1) → Bool :=
+  fun i => if 2 * n - 1 ≤ i.val then y else x i
+
+/-- **Alternating operations** (BBKO, arXiv:1811.00970v3, the definition before
+`thm:ip-characterization`): `f` of arity `2n + 1` is invariant under all permutations that
+preserve parity, and `f(x₁, …, x₂ₙ₋₁, y, y) = f(x₁, …, x₂ₙ₋₁, z, z)`. The second identity has
+content only for `n ≥ 1` (for `n = 0` there are no positions `2n, 2n+1`). -/
+def IsAlternating (n : ℕ) (f : (Fin (2 * n + 1) → Bool) → Bool) : Prop :=
+  (∀ σ : Equiv.Perm (Fin (2 * n + 1)), (∀ i, (σ i).val % 2 = i.val % 2) →
+      ∀ x, f (x ∘ σ) = f x) ∧
+    (0 < n → ∀ x y z, f (lastTwo n x y) = f (lastTwo n x z))
+
+theorem map_range_column {m : ℕ} (rows : Fin m → List Bool) (i : Fin m) {k : ℕ}
+    (hl : (rows i).length = k) : (List.range k).map (fun j => column rows j i) = rows i := by
+  subst hl
+  refine List.ext_getElem (by simp) fun j h₁ h₂ => ?_
+  simp [column, List.getElem?_eq_getElem h₂]
+
+/-- Projections are polymorphisms of every template. -/
+theorem polN_proj {m : ℕ} (Γ : Template) (i : Fin m) : PolN m Γ fun x => x i := by
+  intro R _ rows h
+  rw [map_range_column rows i (BRel.length_of_eval (h i))]
+  exact h i
+
+/-- At arity `3`, `PolN` is the ternary `Pol` of `Machine/Schaefer/Template.lean`. -/
+theorem polN_three_iff (Γ : Template) (op : Bool → Bool → Bool → Bool) :
+    PolN 3 Γ (fun x => op (x 0) (x 1) (x 2)) ↔ Pol Γ op := by
+  have key : ∀ (R : BRel) (r₁ r₂ r₃ : List Bool), r₁.length = R.arity →
+      r₂.length = R.arity → r₃.length = R.arity →
+      (List.range R.arity).map (fun j => op (r₁.getD j false) (r₂.getD j false)
+        (r₃.getD j false)) = map3 op r₁ r₂ r₃ := by
+    intro R r₁ r₂ r₃ h₁ h₂ h₃
+    refine eq_of_getD (by simp [length_map3, h₁, h₂, h₃]) fun j hj => ?_
+    simp only [List.length_map, List.length_range] at hj
+    rw [getD_map3 _ _ _ _ _ (by omega) (by omega) (by omega),
+      List.getD_eq_getElem _ _ (by simpa using hj)]
+    simp
+  constructor
+  · intro h R hR r₁ r₂ r₃ h₁ h₂ h₃
+    have := h R hR ![r₁, r₂, r₃] (fun i => by fin_cases i <;> assumption)
+    rw [← key R r₁ r₂ r₃ (BRel.length_of_eval h₁) (BRel.length_of_eval h₂)
+      (BRel.length_of_eval h₃)]
+    exact this
+  · intro h R hR rows hrows
+    have := h R hR _ _ _ (hrows 0) (hrows 1) (hrows 2)
+    rw [← key R _ _ _ (BRel.length_of_eval (hrows 0)) (BRel.length_of_eval (hrows 1))
+      (BRel.length_of_eval (hrows 2))] at this
+    exact this
+
+/-! ### The algorithm classes -/
+
+/-- **BLP solves `CSP Γ`**: on every instance, BLP feasibility is equivalent to
+satisfiability. -/
+def BLPSolves (Γ : Template) : Prop :=
+  ∀ f, IsInstance Γ f → (BLPFeasible Γ f ↔ CSPSatisfiable Γ f)
+
+/-- **AIP solves `CSP Γ`**: on every instance, AIP feasibility is equivalent to
+satisfiability. -/
+def AIPSolves (Γ : Template) : Prop :=
+  ∀ f, IsInstance Γ f → (AIPFeasible Γ f ↔ CSPSatisfiable Γ f)
+
+theorem blpFeasible_of_satisfiable {Γ : Template} {f : CNF} (hI : IsInstance Γ f)
+    (hs : CSPSatisfiable Γ f) : BLPFeasible Γ f :=
+  (lpAffineAccepts_of_satisfiable hI hs).blpFeasible
+
+theorem aipFeasible_of_satisfiable {Γ : Template} {f : CNF} (hI : IsInstance Γ f)
+    (hs : CSPSatisfiable Γ f) : AIPFeasible Γ f :=
+  (lpAffineAccepts_of_satisfiable hI hs).aipFeasible
+
+/-- If BLP alone solves `Γ`, so does BLP+AIP. -/
+theorem BLPSolves.lpAffineSolves {Γ : Template} (h : BLPSolves Γ) : LPAffineSolves Γ :=
+  (lpAffineSolves_iff Γ).2 fun f hI ha => (h f hI).1 ha.blpFeasible
+
+/-- If AIP alone solves `Γ`, so does BLP+AIP. -/
+theorem AIPSolves.lpAffineSolves {Γ : Template} (h : AIPSolves Γ) : LPAffineSolves Γ :=
+  (lpAffineSolves_iff Γ).2 fun f hI ha => (h f hI).1 ha.aipFeasible
+
+/-- Non-vacuity: BLP solves Horn (the rounding of `Machine/BoolLP/Controls.lean` uses only the
+BLP part). -/
+theorem blpSolves_horn : BLPSolves hornΓ := by
+  intro f hI
+  refine ⟨fun ⟨w, μ, hw⟩ => ⟨roundAnd μ, fun c hc => ?_⟩, blpFeasible_of_satisfiable hI⟩
+  obtain ⟨R, hR, hloc⟩ := hw.2.2 c hc
+  obtain ⟨R', hR', hlen, -, -⟩ := hI c hc
+  rw [hR] at hR'
+  cases hR'
+  exact ⟨R, hR, eval_roundAnd (pol_hornΓ_and R (List.mem_of_getElem? hR)) hlen hloc⟩
+
+/-- Non-vacuity: AIP solves XOR (the rounding of `Machine/BoolLP/Controls.lean` uses only the
+AIP part). -/
+theorem aipSolves_xor : AIPSolves xorΓ := by
+  intro f hI
+  refine ⟨fun ⟨z, ν, hz⟩ => ⟨roundXor ν, fun c hc => ?_⟩, aipFeasible_of_satisfiable hI⟩
+  obtain ⟨R, hR, hloc⟩ := hz.2 c hc
+  obtain ⟨R', hR', hlen, -, -⟩ := hI c hc
+  rw [hR] at hR'
+  cases hR'
+  exact ⟨R, hR, eval_roundXor (List.mem_of_getElem? hR) hlen hloc⟩
+
+/-! ### The power instance -/
+
+/-- All lists of length `k` with entries `< N`. -/
+def natLists (N : ℕ) : ℕ → List (List ℕ)
+  | 0 => [[]]
+  | k + 1 => (natLists N k).flatMap fun t => (List.range N).map (· :: t)
+
+theorem mem_natLists {N : ℕ} :
+    ∀ {k : ℕ} {t : List ℕ}, t ∈ natLists N k ↔ t.length = k ∧ ∀ x ∈ t, x < N
+  | 0, t => by cases t <;> simp [natLists]
+  | k + 1, [] => by simp [natLists]
+  | k + 1, x :: t => by
+    simp only [natLists, List.mem_flatMap, List.mem_map, List.mem_range, List.cons.injEq,
+      List.length_cons, List.mem_cons, forall_eq_or_imp, mem_natLists]
+    constructor
+    · rintro ⟨s, ⟨hs, hs'⟩, y, hy, rfl, rfl⟩
+      exact ⟨by omega, hy, hs'⟩
+    · rintro ⟨hl, hx, ht⟩
+      exact ⟨t, ⟨by omega, ht⟩, x, hx, rfl, rfl⟩
+
+/-- The constraint clause on relation `ρ` with argument variables `vars`: `ρ` selector marks,
+then the positive literals of `vars`. -/
+def mkClause (ρ : ℕ) (vars : List ℕ) : Clause :=
+  List.replicate ρ ⟨0, false⟩ ++ vars.map P
+
+theorem relIdx_body_mkClause (ρ : ℕ) (vars : List ℕ) :
+    relIdx (mkClause ρ vars) = ρ ∧ body (mkClause ρ vars) = vars.map P := by
+  induction ρ with
+  | zero => simpa [mkClause] using relIdx_body_of_pos (c := vars.map P) (by simp)
+  | succ ρ ih =>
+    obtain ⟨h₁, h₂⟩ := ih
+    simp only [mkClause, List.replicate_succ, List.cons_append] at h₁ h₂ ⊢
+    refine ⟨?_, ?_⟩
+    · unfold relIdx at h₁ ⊢
+      simp [List.takeWhile, isMark, h₁]
+    · unfold body at h₂ ⊢
+      simp [List.dropWhile, isMark, h₂]
+
+theorem relIdx_mkClause (ρ : ℕ) (vars : List ℕ) : relIdx (mkClause ρ vars) = ρ :=
+  (relIdx_body_mkClause ρ vars).1
+
+theorem scope_mkClause (ρ : ℕ) (vars : List ℕ) : scope (mkClause ρ vars) = vars := by
+  rw [scope, (relIdx_body_mkClause ρ vars).2, List.map_map]
+  exact List.map_id' _ ▸ rfl
+
+/-- Some `m` tuples of `R` have columns of values `vars[j] / 5`. -/
+def Realizable (m : ℕ) (val : (Fin m → Bool) → ℕ) (R : BRel) (vars : List ℕ) : Prop :=
+  ∃ rows : Fin m → List Bool, (∀ i, R.eval (rows i) = true) ∧
+    ∀ j < R.arity, val (column rows j) = vars.getD j 0 / 5
+
+open Classical in
+/-- **The power instance** (see the module docstring). -/
+noncomputable def powerInstance (Γ : Template) (m : ℕ) (val : (Fin m → Bool) → ℕ) (M : ℕ) :
+    CNF :=
+  (List.finRange Γ.length).flatMap fun ρ : Fin Γ.length =>
+    ((natLists (5 * (M + 1)) Γ[ρ].arity).filter fun vars =>
+      decide (vars.Nodup ∧ Realizable m val Γ[ρ] vars)).map (mkClause ρ.val)
+
+theorem mem_powerInstance {Γ : Template} {m : ℕ} {val : (Fin m → Bool) → ℕ} {M : ℕ}
+    {c : Clause} :
+    c ∈ powerInstance Γ m val M ↔ ∃ ρ R vars, Γ[ρ]? = some R ∧ vars.length = R.arity ∧
+      (∀ x ∈ vars, x < 5 * (M + 1)) ∧ vars.Nodup ∧ Realizable m val R vars ∧
+        c = mkClause ρ vars := by
+  simp only [powerInstance, List.mem_flatMap, List.mem_finRange, true_and, List.mem_map,
+    List.mem_filter, mem_natLists, decide_eq_true_eq]
+  constructor
+  · rintro ⟨ρ, vars, ⟨⟨hl, hb⟩, hnd, hr⟩, rfl⟩
+    exact ⟨ρ.val, Γ[ρ], vars, by simp, hl, hb, hnd, hr, rfl⟩
+  · rintro ⟨ρ, R, vars, hR, hl, hb, hnd, hr, rfl⟩
+    obtain ⟨hρ, rfl⟩ := List.getElem?_eq_some_iff.1 hR
+    exact ⟨⟨ρ, hρ⟩, vars, ⟨⟨hl, hb⟩, hnd, hr⟩, rfl⟩
+
+theorem isInstance_powerInstance (Γ : Template) (m : ℕ) (val : (Fin m → Bool) → ℕ) (M : ℕ) :
+    IsInstance Γ (powerInstance Γ m val M) := by
+  intro c hc
+  obtain ⟨ρ, R, vars, hR, hl, -, hnd, -, rfl⟩ := mem_powerInstance.1 hc
+  refine ⟨R, by rw [relIdx_mkClause]; exact hR, by rw [scope_mkClause]; exact hl,
+    by rw [scope_mkClause]; exact hnd, ?_⟩
+  rw [(relIdx_body_mkClause ρ vars).2]
+  simp [P]
+
+/-! ### Extraction: a solution of the power instance is a polymorphism -/
+
+/-- The copies `e < 5` of value class `k` on which `a` takes the value `b`. -/
+def goodCopies (a : Assignment) (k : ℕ) (b : Bool) : List ℕ :=
+  (List.range 5).filter fun e => a (5 * k + e) == b
+
+/-- The value taken by `a` on at least three of the five copies of class `k`. -/
+def majorityValue (a : Assignment) (k : ℕ) : Bool :=
+  decide (3 ≤ (goodCopies a k true).length)
+
+theorem length_goodCopies (a : Assignment) (k : ℕ) (b : Bool) :
+    (goodCopies a k b).length =
+      ([a (5 * k + 0), a (5 * k + 1), a (5 * k + 2), a (5 * k + 3), a (5 * k + 4)].filter
+        (· == b)).length := by
+  rw [goodCopies, ← List.length_map (f := fun e => a (5 * k + e)),
+    show [a (5 * k + 0), a (5 * k + 1), a (5 * k + 2), a (5 * k + 3), a (5 * k + 4)] =
+      (List.range 5).map (fun e => a (5 * k + e)) from rfl, List.filter_map]
+  rfl
+
+theorem three_le_length_goodCopies (a : Assignment) (k : ℕ) :
+    3 ≤ (goodCopies a k (majorityValue a k)).length := by
+  unfold majorityValue
+  rw [length_goodCopies, length_goodCopies]
+  generalize a (5 * k + 0) = b₀
+  generalize a (5 * k + 1) = b₁
+  generalize a (5 * k + 2) = b₂
+  generalize a (5 * k + 3) = b₃
+  generalize a (5 * k + 4) = b₄
+  revert b₀ b₁ b₂ b₃ b₄
+  decide
+
+theorem mem_goodCopies {a : Assignment} {k : ℕ} {b : Bool} {e : ℕ} :
+    e ∈ goodCopies a k b ↔ e < 5 ∧ a (5 * k + e) = b := by
+  simp [goodCopies]
+
+theorem nodup_goodCopies (a : Assignment) (k : ℕ) (b : Bool) : (goodCopies a k b).Nodup :=
+  (List.nodup_range).filter _
+
+/-- **Extraction**: a satisfying assignment of the power instance gives a polymorphism
+`g ∘ val`. -/
+theorem polN_of_satisfiable {Γ : Template} {m : ℕ} {val : (Fin m → Bool) → ℕ} {M : ℕ}
+    (hval : ∀ x, val x ≤ M) (h : CSPSatisfiable Γ (powerInstance Γ m val M)) :
+    ∃ g : ℕ → Bool, PolN m Γ fun x => g (val x) := by
+  obtain ⟨a, ha⟩ := h
+  refine ⟨majorityValue a, fun R hR rows hrows => ?_⟩
+  obtain ⟨ρ, hρ⟩ := List.mem_iff_getElem?.1 hR
+  have hr : R.arity ≤ 3 := R.arity_le
+  set L : ℕ → List ℕ := fun k => goodCopies a k (majorityValue a k) with hL
+  set ks : ℕ → ℕ := fun j => val (column rows j) with hks
+  set vars := (List.range R.arity).map fun j => 5 * ks j + (L (ks j)).getD j 0 with hvars
+  have hLlen : ∀ k, 3 ≤ (L k).length := fun k => three_le_length_goodCopies a k
+  have hLmem : ∀ k j, j < 3 → (L k).getD j 0 ∈ L k := fun k j hj => by
+    rw [List.getD_eq_getElem _ _ (by have := hLlen k; omega)]
+    exact List.getElem_mem _
+  have hLlt : ∀ k j, j < 3 → (L k).getD j 0 < 5 := fun k j hj =>
+    (mem_goodCopies.1 (hLmem k j hj)).1
+  have hLval : ∀ k j, j < 3 → a (5 * k + (L k).getD j 0) = majorityValue a k := fun k j hj =>
+    (mem_goodCopies.1 (hLmem k j hj)).2
+  have hgetD : ∀ j < R.arity, vars.getD j 0 = 5 * ks j + (L (ks j)).getD j 0 := by
+    intro j hj
+    rw [List.getD_eq_getElem _ _ (by simpa [hvars] using hj)]
+    simp [hvars]
+  have hmem : mkClause ρ vars ∈ powerInstance Γ m val M := by
+    refine mem_powerInstance.2 ⟨ρ, R, vars, hρ, by simp [hvars], ?_, ?_, ⟨rows, hrows, ?_⟩, rfl⟩
+    · intro x hx
+      simp only [hvars, List.mem_map, List.mem_range] at hx
+      obtain ⟨j, hj, rfl⟩ := hx
+      have h1 := hval (column rows j)
+      have h2 := hLlt (ks j) j (by omega)
+      simp only [hks] at h2 ⊢
+      omega
+    · refine List.Nodup.map_on (fun x hx y hy hxy => ?_) List.nodup_range
+      simp only [List.mem_range] at hx hy
+      have hx5 := hLlt (ks x) x (by omega)
+      have hy5 := hLlt (ks y) y (by omega)
+      have hxy' : 5 * ks x + (L (ks x)).getD x 0 = 5 * ks y + (L (ks y)).getD y 0 := hxy
+      have hk : ks x = ks y := by omega
+      have he : (L (ks x)).getD x 0 = (L (ks x)).getD y 0 := by
+        rw [hk] at hxy' ⊢; omega
+      rw [List.getD_eq_getElem _ _ (by have := hLlen (ks x); omega),
+        List.getD_eq_getElem _ _ (by have := hLlen (ks x); omega)] at he
+      exact (nodup_goodCopies a _ _).getElem_inj_iff.1 he
+    · intro j hj
+      rw [hgetD j hj]
+      have := hLlt (ks j) j (by omega)
+      show ks j = _
+      omega
+  obtain ⟨R', hR', he⟩ := ha _ hmem
+  rw [relIdx_mkClause, hρ] at hR'
+  cases hR'
+  rw [scope_mkClause] at he
+  convert he using 2
+  simp only [hvars, List.map_map]
+  refine List.map_congr_left fun j hj => ?_
+  rw [List.mem_range] at hj
+  exact (hLval (ks j) j (by omega)).symm
+
+/-! ### Signed empirical distributions of the rows -/
+
+/-- The weight `t ↦ ∑ᵢ sᵢ · [rows i = t]` (the empirical distribution of the rows for
+`sᵢ = 1/m`; the signed one for `sᵢ = ±1`). -/
+def empW {α : Type} [Semiring α] {m : ℕ} (s : Fin m → α) (rows : Fin m → List Bool) :
+    List Bool → α :=
+  fun t => ∑ i, s i * point (rows i) t
+
+theorem total_eq_sum {α : Type} [AddCommMonoid α] (k : ℕ) (w : List Bool → α) :
+    total k w = ∑ t ∈ (boolLists k).toFinset, w t :=
+  (List.sum_toFinset w (boolLists_nodup k)).symm
+
+theorem marg_eq_sum {α : Type} [AddCommMonoid α] (k : ℕ) (w : List Bool → α) (j : ℕ)
+    (b : Bool) :
+    marg k w j b = ∑ t ∈ ((boolLists k).filter fun t => t.getD j false == b).toFinset, w t :=
+  (List.sum_toFinset w ((boolLists_nodup k).filter _)).symm
+
+theorem total_empW {α : Type} [CommSemiring α] {m k : ℕ} (s : Fin m → α)
+    {rows : Fin m → List Bool} (hl : ∀ i, (rows i).length = k) :
+    total k (empW s rows) = ∑ i, s i := by
+  rw [total_eq_sum]
+  simp only [empW]
+  rw [Finset.sum_comm]
+  refine Finset.sum_congr rfl fun i _ => ?_
+  rw [← Finset.mul_sum, ← total_eq_sum, total_point (hl i), mul_one]
+
+theorem marg_empW {α : Type} [CommSemiring α] {m k : ℕ} (s : Fin m → α)
+    {rows : Fin m → List Bool} (hl : ∀ i, (rows i).length = k) (j : ℕ) (b : Bool) :
+    marg k (empW s rows) j b = ∑ i, s i * if (rows i).getD j false = b then 1 else 0 := by
+  rw [marg_eq_sum]
+  simp only [empW]
+  rw [Finset.sum_comm]
+  refine Finset.sum_congr rfl fun i _ => ?_
+  rw [← Finset.mul_sum, ← marg_eq_sum, marg_point (hl i)]
+
+theorem empW_eq_zero {α : Type} [Semiring α] {m : ℕ} (s : Fin m → α)
+    {rows : Fin m → List Bool} {t : List Bool} (ht : ∀ i, rows i ≠ t) : empW s rows t = 0 :=
+  Finset.sum_eq_zero fun i _ => by simp [point, Ne.symm (ht i)]
+
+theorem marg_false_add_marg_true {α : Type} [AddCommMonoid α] (k : ℕ) (w : List Bool → α)
+    (j : ℕ) : marg k w j false + marg k w j true = total k w := by
+  unfold marg total
+  induction boolLists k with
+  | nil => simp
+  | cons t l ih =>
+    rw [List.map_cons, List.sum_cons, ← ih]
+    cases h : t.getD j false <;> simp only [List.filter_cons, h] <;> simp <;> abel
+
+/-! ### Choosing the rows of a constraint -/
+
+/-- `rows` witnesses that the clause `c` of the power instance is realizable. -/
+def PowerWit (Γ : Template) (m : ℕ) (val : (Fin m → Bool) → ℕ) (c : Clause)
+    (rows : Fin m → List Bool) : Prop :=
+  ∃ R, Γ[relIdx c]? = some R ∧ (∀ i, R.eval (rows i) = true) ∧
+    ∀ j < R.arity, val (column rows j) = (scope c).getD j 0 / 5
+
+open Classical in
+/-- A choice of witnessing rows for each clause. -/
+noncomputable def powerRows (Γ : Template) (m : ℕ) (val : (Fin m → Bool) → ℕ) (c : Clause) :
+    Fin m → List Bool :=
+  if h : ∃ rows, PowerWit Γ m val c rows then h.choose else fun _ => []
+
+theorem powerWit_powerRows {Γ : Template} {m : ℕ} {val : (Fin m → Bool) → ℕ} {M : ℕ}
+    {c : Clause} (hc : c ∈ powerInstance Γ m val M) :
+    PowerWit Γ m val c (powerRows Γ m val c) := by
+  obtain ⟨ρ, R, vars, hR, -, -, -, ⟨rows, hrows, hv⟩, rfl⟩ := mem_powerInstance.1 hc
+  have h : ∃ rows, PowerWit Γ m val (mkClause ρ vars) rows :=
+    ⟨rows, R, by rw [relIdx_mkClause]; exact hR, hrows, by rw [scope_mkClause]; exact hv⟩
+  unfold powerRows
+  split_ifs
+  exact h.choose_spec
+
+theorem ne_of_eval {R : BRel} {s t : List Bool} (hs : R.eval s = true)
+    (ht : R.eval t = false) : s ≠ t := by
+  rintro rfl
+  rw [hs] at ht
+  exact absurd ht (by simp)
+
+/-! ### BLP: the count of `1`s -/
+
+/-- The number of `1`s among the arguments. -/
+def countVal {m : ℕ} (x : Fin m → Bool) : ℕ := ∑ i, if x i then 1 else 0
+
+theorem countVal_le {m : ℕ} (x : Fin m → Bool) : countVal x ≤ m := by
+  calc countVal x ≤ ∑ _i : Fin m, 1 := Finset.sum_le_sum fun i _ => by split_ifs <;> simp
+    _ = m := by simp
+
+theorem isSymmetricOp_countVal {m : ℕ} (g : ℕ → Bool) :
+    IsSymmetricOp fun x : Fin m → Bool => g (countVal x) := fun σ x =>
+  congrArg g (Equiv.sum_comp σ fun i => if x i then 1 else 0)
+
+/-- The BLP marginal of the variable `x = 5k + e`: `min k m / m`. -/
+noncomputable def blpMarg (m x : ℕ) : ℚ := ((min (x / 5) m : ℕ) : ℚ) / m
+
+/-- **The power instance for the count is BLP-feasible**: the empirical distribution of the
+rows on each constraint, `min k m / m` on a variable of class `k`. -/
+theorem blpFeasible_powerInstance (Γ : Template) {m : ℕ} (hm : 1 ≤ m) :
+    BLPFeasible Γ (powerInstance Γ m countVal m) := by
+  have hm' : (0 : ℚ) < m := by exact_mod_cast hm
+  have hq0 : ∀ x, 0 ≤ blpMarg m x := fun x => by unfold blpMarg; positivity
+  have hq1 : ∀ x, blpMarg m x ≤ 1 := fun x => by
+    unfold blpMarg
+    rw [div_le_one hm']
+    exact_mod_cast min_le_right _ _
+  refine ⟨fun c => empW (fun _ => (1 / m : ℚ)) (powerRows Γ m countVal c),
+    fun x b => if b then blpMarg m x else 1 - blpMarg m x, ⟨?_, ?_, fun c hc => ?_⟩⟩
+  · intro x b
+    cases b
+    · simpa using hq1 x
+    · simpa using hq0 x
+  · intro x
+    simp
+  · obtain ⟨R, hR, hev, hval⟩ := powerWit_powerRows hc
+    set rows := powerRows Γ m countVal c
+    have hl : ∀ i, (rows i).length = R.arity := fun i => BRel.length_of_eval (hev i)
+    have htot : total R.arity (empW (fun _ => (1 / m : ℚ)) rows) = 1 := by
+      rw [total_empW _ hl]
+      simp only [Finset.sum_const, Finset.card_univ, Fintype.card_fin, nsmul_eq_mul]
+      field_simp
+    have htrue : ∀ j < R.arity, marg R.arity (empW (fun _ => (1 / m : ℚ)) rows) j true =
+        blpMarg m ((scope c).getD j 0) := by
+      intro j hj
+      rw [marg_empW _ hl, blpMarg, ← hval j hj, min_eq_left (countVal_le _), countVal]
+      push_cast
+      rw [Finset.sum_div]
+      refine Finset.sum_congr rfl fun i _ => ?_
+      rcases Bool.eq_false_or_eq_true ((rows i).getD j false) with h | h <;>
+        simp only [column, h] <;> simp
+    refine ⟨R, hR, fun t _ => ?_, fun t _ ht => ?_, htot, fun j hj b => ?_⟩
+    · exact Finset.sum_nonneg fun i _ =>
+        mul_nonneg (by positivity) (by unfold point; split_ifs <;> norm_num)
+    · exact empW_eq_zero _ fun i => ne_of_eval (hev i) ht
+    · have hsum := marg_false_add_marg_true R.arity (empW (fun _ => (1 / m : ℚ)) rows) j
+      rw [htot, htrue j hj] at hsum
+      cases b
+      · simp only [Bool.false_eq_true, ite_false]
+        linarith
+      · simpa using htrue j hj
+
+/-- **Step 1, BLP extraction** (the "only if" half of KOTYZ, ITCS 2012, Thm 2 (5)⇔(6), for Boolean
+templates under the distinct-variable convention of `CSP`): if BLP solves `CSP Γ`, then `Γ`
+has a symmetric polymorphism of every arity `m ≥ 1`. -/
+theorem blpSolves_imp_symmetric {Γ : Template} (h : BLPSolves Γ) :
+    ∀ m ≥ 1, ∃ f : (Fin m → Bool) → Bool, PolN m Γ f ∧ IsSymmetricOp f := by
+  intro m hm
+  obtain ⟨g, hg⟩ := polN_of_satisfiable countVal_le
+    ((h _ (isInstance_powerInstance Γ m countVal m)).1 (blpFeasible_powerInstance Γ hm))
+  exact ⟨_, hg, isSymmetricOp_countVal g⟩
+
+/-! ### AIP: the alternating count -/
+
+/-- The contribution of position `i` to the alternating count: `[b]` at even (0-indexed)
+positions, `[¬ b]` at odd ones. -/
+def altC (i : ℕ) (b : Bool) : ℕ :=
+  if i % 2 = 0 then (if b then 1 else 0) else (if b then 0 else 1)
+
+/-- The alternating count `x₀ - x₁ + x₂ - ⋯ + x₂ₙ + n` (BBKO's alternating sum, shifted by `n`
+to be a natural number). -/
+def altVal {n : ℕ} (x : Fin (2 * n + 1) → Bool) : ℕ := ∑ i, altC i.val (x i)
+
+/-- The sign of position `i` in the alternating sum. -/
+def altSign (i : ℕ) : ℤ := if i % 2 = 0 then 1 else -1
+
+theorem altVal_le {n : ℕ} (x : Fin (2 * n + 1) → Bool) : altVal x ≤ 2 * n + 1 := by
+  calc altVal x ≤ ∑ _i : Fin (2 * n + 1), 1 :=
+        Finset.sum_le_sum fun i _ => by unfold altC; split_ifs <;> simp
+    _ = 2 * n + 1 := by simp
+
+theorem sum_range_altSign (n : ℕ) : ∑ i ∈ Finset.range (2 * n + 1), altSign i = 1 := by
+  induction n with
+  | zero => simp [altSign]
+  | succ n ih =>
+    rw [show 2 * (n + 1) + 1 = 2 * n + 1 + 1 + 1 by ring, Finset.sum_range_succ,
+      Finset.sum_range_succ, ih]
+    have h₁ : (2 * n + 1) % 2 = 1 := by omega
+    have h₂ : (2 * n + 1 + 1) % 2 = 0 := by omega
+    simp [altSign, h₁, h₂]
+
+theorem sum_range_odd (n : ℕ) :
+    ∑ i ∈ Finset.range (2 * n + 1), (if i % 2 = 0 then (0 : ℤ) else 1) = n := by
+  induction n with
+  | zero => simp
+  | succ n ih =>
+    rw [show 2 * (n + 1) + 1 = 2 * n + 1 + 1 + 1 by ring, Finset.sum_range_succ,
+      Finset.sum_range_succ, ih]
+    have h₁ : (2 * n + 1) % 2 = 1 := by omega
+    have h₂ : (2 * n + 1 + 1) % 2 = 0 := by omega
+    simp [h₁, h₂]
+
+theorem sum_altSign {n : ℕ} : ∑ i : Fin (2 * n + 1), altSign i.val = 1 :=
+  (Fin.sum_univ_eq_sum_range altSign _).trans (sum_range_altSign n)
+
+/-- The signed count of `1`s is the alternating count minus `n`. -/
+theorem sum_altSign_mul {n : ℕ} (x : Fin (2 * n + 1) → Bool) :
+    ∑ i, altSign i.val * (if x i = true then 1 else 0) = (altVal x : ℤ) - n := by
+  have h : ∀ i : Fin (2 * n + 1), (altC i.val (x i) : ℤ) =
+      altSign i.val * (if x i = true then 1 else 0) + (if i.val % 2 = 0 then 0 else 1) := by
+    intro i
+    unfold altC altSign
+    cases x i <;> split_ifs <;> simp
+  have hodd := Fin.sum_univ_eq_sum_range (fun i => if i % 2 = 0 then (0 : ℤ) else 1) (2 * n + 1)
+  rw [altVal]
+  push_cast
+  simp_rw [h]
+  rw [Finset.sum_add_distrib, hodd, sum_range_odd]
+  ring
+
+theorem isAlternating_altVal (n : ℕ) (g : ℕ → Bool) :
+    IsAlternating n fun x => g (altVal x) := by
+  refine ⟨fun σ hσ x => congrArg g ?_, fun hn x y z => congrArg g ?_⟩
+  · unfold altVal
+    have h : ∀ i, altC i.val ((x ∘ σ) i) = altC (σ i).val (x (σ i)) := fun i => by
+      simp only [altC, Function.comp_apply, hσ i]
+    rw [Finset.sum_congr rfl fun i _ => h i]
+    exact Equiv.sum_comp σ fun j => altC j.val (x j)
+  · have key : ((altVal (lastTwo n x y) : ℕ) : ℤ) = altVal (lastTwo n x z) := by
+      unfold altVal
+      push_cast
+      rw [← sub_eq_zero, ← Finset.sum_sub_distrib,
+        Fintype.sum_eq_add (⟨2 * n - 1, by omega⟩ : Fin (2 * n + 1)) ⟨2 * n, by omega⟩
+          (by simp only [ne_eq, Fin.mk.injEq]; omega) ?_]
+      · have h₁ : (2 * n - 1) % 2 = 1 := by omega
+        have h₂ : (2 * n) % 2 = 0 := by omega
+        have h₃ : 2 * n - 1 ≤ 2 * n := by omega
+        simp only [lastTwo, altC, le_refl, h₃, ite_true, h₁, h₂]
+        cases y <;> cases z <;> simp
+      · rintro i ⟨hi₁, hi₂⟩
+        have hi : i.val < 2 * n - 1 := by
+          have := i.isLt
+          simp only [ne_eq, Fin.ext_iff] at hi₁ hi₂
+          omega
+        simp [lastTwo, show ¬ 2 * n - 1 ≤ i.val by omega]
+    exact_mod_cast key
+
+/-- **The power instance for the alternating count is AIP-feasible**: the signed empirical
+distribution of the rows (`+1` at even, `-1` at odd rows) on each constraint, `k - n` on a
+variable of class `k`. -/
+theorem aipFeasible_powerInstance (Γ : Template) (n : ℕ) :
+    AIPFeasible Γ (powerInstance Γ (2 * n + 1) altVal (2 * n + 1)) := by
+  refine ⟨fun c => empW (fun i => altSign i.val) (powerRows Γ (2 * n + 1) altVal c),
+    fun x b => if b then ((x / 5 : ℕ) : ℤ) - n else 1 - (((x / 5 : ℕ) : ℤ) - n),
+    fun x => by simp, fun c hc => ?_⟩
+  obtain ⟨R, hR, hev, hval⟩ := powerWit_powerRows hc
+  set rows := powerRows Γ (2 * n + 1) altVal c
+  have hl : ∀ i, (rows i).length = R.arity := fun i => BRel.length_of_eval (hev i)
+  have htot : total R.arity (empW (fun i => altSign i.val) rows) = 1 := by
+    rw [total_empW _ hl]
+    exact sum_altSign
+  have htrue : ∀ j < R.arity, marg R.arity (empW (fun i => altSign i.val) rows) j true =
+      (((scope c).getD j 0 / 5 : ℕ) : ℤ) - n := by
+    intro j hj
+    rw [marg_empW _ hl, ← hval j hj]
+    exact sum_altSign_mul (column rows j)
+  refine ⟨R, hR, fun t _ ht => empW_eq_zero _ fun i => ne_of_eval (hev i) ht, htot,
+    fun j hj b => ?_⟩
+  have hsum := marg_false_add_marg_true R.arity (empW (fun i => altSign i.val) rows) j
+  rw [htot, htrue j hj] at hsum
+  cases b
+  · simp only [Bool.false_eq_true, ite_false]
+    linarith
+  · simpa using htrue j hj
+
+/-- **Step 3, AIP extraction** (the "only if" half of BBKO, arXiv:1811.00970v3,
+`thm:ip-characterization`, for Boolean templates under the distinct-variable convention of
+`CSP`): if AIP solves `CSP Γ`, then `Γ` has an alternating polymorphism of every odd arity
+`2n + 1`. -/
+theorem aipSolves_imp_alternating {Γ : Template} (h : AIPSolves Γ) (n : ℕ) :
+    ∃ f : (Fin (2 * n + 1) → Bool) → Bool, PolN (2 * n + 1) Γ f ∧ IsAlternating n f := by
+  obtain ⟨g, hg⟩ := polN_of_satisfiable altVal_le
+    ((h _ (isInstance_powerInstance Γ _ altVal _)).1 (aipFeasible_powerInstance Γ n))
+  exact ⟨_, hg, isAlternating_altVal n g⟩
+
+/-! ### Step 2: positive 1-in-3-SAT has neither -/
+
+theorem column_two (rows : Fin 2 → List Bool) (j : ℕ) :
+    column rows j = ![(rows 0).getD j false, (rows 1).getD j false] := by
+  funext i
+  fin_cases i <;> rfl
+
+theorem column_three (rows : Fin 3 → List Bool) (j : ℕ) :
+    column rows j = ![(rows 0).getD j false, (rows 1).getD j false, (rows 2).getD j false] := by
+  funext i
+  fin_cases i <;> rfl
+
+theorem atomRel_mem_atomΓ : atomRel ∈ atomΓ := List.mem_singleton_self _
+
+/-- **Step 2**: positive 1-in-3-SAT (positive 1-in-3) has no binary symmetric polymorphism. -/
+theorem atom_no_symmetric_pol :
+    ¬ ∃ f : (Fin 2 → Bool) → Bool, PolN 2 atomΓ f ∧ IsSymmetricOp f := by
+  rintro ⟨f, hp, hs⟩
+  have h₁ := hp atomRel atomRel_mem_atomΓ ![[true, false, false], [false, true, false]]
+    (by decide)
+  have h₂ := hp atomRel atomRel_mem_atomΓ ![[true, false, false], [true, false, false]]
+    (by decide)
+  have hsw : f ![false, true] = f ![true, false] := by
+    rw [← hs (Equiv.swap 0 1) ![true, false]]
+    congr 1
+    funext i
+    fin_cases i <;> rfl
+  simp only [atomRel_arity, show List.range 3 = [0, 1, 2] from rfl, List.map_cons,
+    List.map_nil, column_two] at h₁ h₂
+  simp only [Matrix.cons_val_zero, Matrix.cons_val_one, List.getD_cons_zero,
+    List.getD_cons_succ] at h₁ h₂
+  rw [hsw, atomRel_eval] at h₁
+  rw [atomRel_eval] at h₂
+  revert h₁ h₂
+  generalize f ![true, false] = a
+  generalize f ![false, false] = b
+  generalize f ![true, true] = c
+  revert a b c
+  decide
+
+/-- **Step 2, arity 3**: positive 1-in-3-SAT has no ternary alternating polymorphism. -/
+theorem atom_no_alternating_pol :
+    ¬ ∃ f : (Fin 3 → Bool) → Bool, PolN 3 atomΓ f ∧ IsAlternating 1 f := by
+  rintro ⟨f, hp, hσ, hc⟩
+  have hsw : ∀ x : Fin 3 → Bool, f (x ∘ Equiv.swap 0 2) = f x := hσ _ (by decide)
+  have hcan : ∀ x y z, f (lastTwo 1 x y) = f (lastTwo 1 x z) := hc one_pos
+  have e₁ : f ![true, true, false] = f ![false, false, false] := by
+    calc f ![true, true, false] = f (![false, true, true] ∘ Equiv.swap 0 2) := by
+          congr 1; funext i; fin_cases i <;> rfl
+      _ = f (lastTwo 1 ![false, false, false] true) := by
+          rw [hsw]; congr 1; funext i; fin_cases i <;> rfl
+      _ = f (lastTwo 1 ![false, false, false] false) := hcan _ _ _
+      _ = f ![false, false, false] := by congr 1; funext i; fin_cases i <;> rfl
+  have e₂ : f ![false, false, true] = f ![true, false, false] := by
+    calc f ![false, false, true] = f (![true, false, false] ∘ Equiv.swap 0 2) := by
+          congr 1; funext i; fin_cases i <;> rfl
+      _ = f ![true, false, false] := hsw _
+  have hA := hp atomRel atomRel_mem_atomΓ
+    ![[true, false, false], [true, false, false], [false, true, false]] (by decide)
+  have hB := hp atomRel atomRel_mem_atomΓ
+    ![[true, false, false], [false, true, false], [false, false, true]] (by decide)
+  simp only [atomRel_arity, show List.range 3 = [0, 1, 2] from rfl, List.map_cons,
+    List.map_nil, column_three] at hA hB
+  simp only [Matrix.cons_val_zero, Matrix.cons_val_one, Matrix.cons_val_two,
+    Matrix.head_cons, Matrix.tail_cons, List.getD_cons_zero, List.getD_cons_succ] at hA hB
+  rw [e₁, e₂, atomRel_eval] at hA
+  rw [e₂, atomRel_eval] at hB
+  revert hA hB
+  generalize f ![true, false, false] = a
+  generalize f ![false, false, false] = b
+  generalize f ![false, true, false] = c
+  revert a b c
+  decide
+
+/-! ### Step 4: neither BLP nor AIP solves positive 1-in-3-SAT -/
+
+/-- **BLP**: BLP does not solve positive 1-in-3-SAT (structural proof: Step 1 at arity `2` and
+Step 2). -/
+theorem lineA_rung_BLP : BLPSolves atomΓ → False := fun h =>
+  atom_no_symmetric_pol (blpSolves_imp_symmetric h 2 (by norm_num))
+
+/-- **AIP**: AIP does not solve positive 1-in-3-SAT (structural proof: Step 3 at arity `3` and
+Step 2). -/
+theorem lineA_rung_AIP : AIPSolves atomΓ → False := fun h =>
+  atom_no_alternating_pol (aipSolves_imp_alternating h 1)
+
+/-- Neither BLP nor AIP solves positive 1-in-3-SAT. -/
+theorem lineA_rungs : ¬ BLPSolves atomΓ ∧ ¬ AIPSolves atomΓ :=
+  ⟨lineA_rung_BLP, lineA_rung_AIP⟩
+
+/-- Non-vacuity of Step 1: BLP solves Horn, so Horn has symmetric polymorphisms of every
+arity. -/
+example : ∀ m ≥ 1, ∃ f : (Fin m → Bool) → Bool, PolN m hornΓ f ∧ IsSymmetricOp f :=
+  blpSolves_imp_symmetric blpSolves_horn
+
+/-- Non-vacuity of Step 3: AIP solves XOR, so XOR has alternating polymorphisms of every odd
+arity. -/
+example (n : ℕ) :
+    ∃ f : (Fin (2 * n + 1) → Bool) → Bool, PolN (2 * n + 1) xorΓ f ∧ IsAlternating n f :=
+  aipSolves_imp_alternating aipSolves_xor n
+
+end PNP.Machine.BoolLP
+end
+
+/-! ## Source file `CobhamLean/Machine/Minion/Basic.lean` (module `CobhamLean.Machine.Minion.Basic`). -/
+
+section
+/-!
+# Abstract minions, minion homomorphisms, `Pol(Γ)` and the projection minion
+
+Barto–Bulín–Krokhin–Opršal, *Algebraic approach to promise constraint satisfaction*,
+J. ACM 68 (2021), arXiv:1811.00970v3, Section 2 (minions, here on the finite sets `Fin n`).
+
+* `Minion`: a set `obj n` for each `n : ℕ` and *minor maps* `minor π : obj n → obj m` along
+  every `π : Fin n → Fin m`, with `minor id = id` and `minor σ ∘ minor π = minor (σ ∘ π)`.
+* `Minion.Hom M N`: maps `obj n → obj n` commuting with all minor maps.
+* `projMinion`: `obj n = Fin n` (the `n` projections of arity `n`), `minor π i = π i`.
+* `polMinion Γ`: the `n`-ary polymorphisms `PolN n Γ` of `Machine/BoolLP/Extraction.lean`,
+  with `minor π f = fun x => f (x ∘ π)`, i.e. `f^π(x₁, …, xₘ) = f(x_{π 1}, …, x_{π n})`.
+* `vecMinion α`: vectors `q : Fin n → α` with `∑ q = 1`, minors by push-forward
+  (`(minor π q) j = ∑_{π i = j} q i`). `symMinion := vecMinion ℚ≥0` is the minion of the basic LP
+  (rational probability distributions), `altMinion := vecMinion ℤ` the minion of the affine
+  integer relaxation (integer affine combinations); BBKO Examples 2.x and Sections 7.1–7.2.
+* `prodMinion M N`: the componentwise product.
+
+**No homomorphism to the projections.** `isEmpty_hom_proj_of_fixed`: if some `x ∈ M(n)` is
+fixed by, for every `i`, some minor map moving `i`, then `M` has no homomorphism to
+`projMinion`. The element of `M(5)` fixed by the swaps `(0 1)`, `(1 2)`, `(3 4)` gives this for
+`symMinion` (uniform distribution), `altMinion` (`(1, 1, 1, -1, -1)`) and their product.
+-/
+
+namespace PNP.Machine.Minions
+
+open PNP.Machine.Schaefer PNP.Machine.BoolLP
+
+/-- An (abstract) minion on the finite sets `Fin n`. -/
+structure Minion where
+  /-- The elements of arity `n`. -/
+  obj : ℕ → Type
+  /-- The minor map along `π`. -/
+  minor : ∀ {n m : ℕ}, (Fin n → Fin m) → obj n → obj m
+  minor_id : ∀ {n : ℕ} (a : obj n), minor id a = a
+  minor_comp : ∀ {n m k : ℕ} (π : Fin n → Fin m) (σ : Fin m → Fin k) (a : obj n),
+    minor σ (minor π a) = minor (σ ∘ π) a
+
+/-- A minion homomorphism: arity-preserving maps commuting with all minor maps. -/
+structure Minion.Hom (M N : Minion) where
+  /-- The map in arity `n`. -/
+  app : ∀ n, M.obj n → N.obj n
+  map_minor : ∀ {n m : ℕ} (π : Fin n → Fin m) (a : M.obj n),
+    app m (M.minor π a) = N.minor π (app n a)
+
+/-- Composition of minion homomorphisms. -/
+def Minion.Hom.comp {M N P : Minion} (g : N.Hom P) (f : M.Hom N) : M.Hom P where
+  app n a := g.app n (f.app n a)
+  map_minor π a := by rw [f.map_minor, g.map_minor]
+
+/-- **The projection minion**: `obj n = Fin n`, `minor π i = π i`. -/
+def projMinion : Minion where
+  obj n := Fin n
+  minor π i := π i
+  minor_id _ := rfl
+  minor_comp _ _ _ := rfl
+
+/-- **The polymorphism minion `Pol(Γ)`**. -/
+def polMinion (Γ : Template) : Minion where
+  obj n := {f : (Fin n → Bool) → Bool // PolN n Γ f}
+  minor π f := ⟨fun x => f.1 (x ∘ π), fun R hR rows hrows =>
+    f.2 R hR (fun i => rows (π i)) fun i => hrows (π i)⟩
+  minor_id _ := rfl
+  minor_comp _ _ _ := rfl
+
+/-- **The product minion.** -/
+def prodMinion (M N : Minion) : Minion where
+  obj n := M.obj n × N.obj n
+  minor π a := (M.minor π a.1, N.minor π a.2)
+  minor_id a := by simp [M.minor_id, N.minor_id]
+  minor_comp π σ a := by simp [M.minor_comp, N.minor_comp]
+
+/-! ### Vector minions -/
+
+/-- Push-forward of a vector along `π`. -/
+def pushVec {α : Type} [AddCommMonoid α] {n m : ℕ} (π : Fin n → Fin m) (q : Fin n → α) :
+    Fin m → α :=
+  fun j => ∑ i, if π i = j then q i else 0
+
+theorem sum_pushVec {α : Type} [AddCommMonoid α] {n m : ℕ} (π : Fin n → Fin m)
+    (q : Fin n → α) : ∑ j, pushVec π q j = ∑ i, q i := by
+  unfold pushVec
+  rw [Finset.sum_comm]
+  refine Finset.sum_congr rfl fun i _ => ?_
+  rw [Finset.sum_ite_eq]
+  simp
+
+theorem pushVec_id {α : Type} [AddCommMonoid α] {n : ℕ} (q : Fin n → α) :
+    pushVec id q = q := by
+  funext j
+  simp [pushVec]
+
+theorem pushVec_comp {α : Type} [AddCommMonoid α] {n m k : ℕ} (π : Fin n → Fin m)
+    (σ : Fin m → Fin k) (q : Fin n → α) : pushVec σ (pushVec π q) = pushVec (σ ∘ π) q := by
+  funext l
+  unfold pushVec
+  calc ∑ j, (if σ j = l then ∑ i, (if π i = j then q i else 0) else 0)
+      = ∑ j, ∑ i, (if π i = j then (if σ j = l then q i else 0) else 0) := by
+        refine Finset.sum_congr rfl fun j _ => ?_
+        split_ifs with h
+        · simp
+        · simp
+    _ = ∑ i, ∑ j, (if π i = j then (if σ j = l then q i else 0) else 0) := Finset.sum_comm
+    _ = ∑ i, (if (σ ∘ π) i = l then q i else 0) := by
+        refine Finset.sum_congr rfl fun i _ => ?_
+        rw [Finset.sum_ite_eq]
+        simp
+
+/-- **The vector minion over `α`**: vectors summing to `1`, minors by push-forward. -/
+def vecMinion (α : Type) [AddCommMonoid α] [One α] : Minion where
+  obj n := {q : Fin n → α // ∑ i, q i = 1}
+  minor π q := ⟨pushVec π q.1, by rw [sum_pushVec, q.2]⟩
+  minor_id q := Subtype.ext (pushVec_id q.1)
+  minor_comp π σ q := Subtype.ext (pushVec_comp π σ q.1)
+
+/-- **The minion of BLP**: rational probability distributions (`symMinion n` is the set of
+probability distributions on `Fin n` with values in `ℚ≥0`). -/
+abbrev symMinion : Minion := vecMinion ℚ≥0
+
+/-- **The minion of AIP**: integer affine combinations (vectors in `ℤⁿ` with sum `1`). -/
+abbrev altMinion : Minion := vecMinion ℤ
+
+/-- **The product of the BLP and AIP minions.** It is a test weaker than BLP+AIP of
+Brakensiek–Guruswami–Wrochna–Živný (2020), whose minion is the sub-minion of pairs with the
+support of the integer part inside the support of the rational part: the product test only asks
+for both relaxations to be feasible. -/
+abbrev symAltMinion : Minion := prodMinion symMinion altMinion
+
+/-! ### No homomorphism to the projections -/
+
+/-- If `x ∈ M(n)` is fixed, for each `i`, by a minor map that moves `i`, then there is no minion
+homomorphism `M → projMinion`. -/
+theorem isEmpty_hom_proj_of_fixed {M : Minion} {n : ℕ} (x : M.obj n)
+    (h : ∀ i : Fin n, ∃ σ : Fin n → Fin n, σ i ≠ i ∧ M.minor σ x = x) :
+    IsEmpty (M.Hom projMinion) := by
+  refine ⟨fun ξ => ?_⟩
+  obtain ⟨σ, hσ, hx⟩ := h (ξ.app n x)
+  have := ξ.map_minor σ x
+  rw [hx] at this
+  exact hσ this.symm
+
+/-- The three swaps `(0 1)`, `(1 2)`, `(3 4)` of `Fin 5` move every point. -/
+theorem isEmpty_hom_proj_of_swaps {M : Minion} (x : M.obj 5)
+    (h01 : M.minor (Equiv.swap (0 : Fin 5) 1) x = x)
+    (h12 : M.minor (Equiv.swap (1 : Fin 5) 2) x = x)
+    (h34 : M.minor (Equiv.swap (3 : Fin 5) 4) x = x) : IsEmpty (M.Hom projMinion) := by
+  refine isEmpty_hom_proj_of_fixed x fun i => ?_
+  fin_cases i
+  · exact ⟨_, by decide, h01⟩
+  · exact ⟨_, by decide, h01⟩
+  · exact ⟨_, by decide, h12⟩
+  · exact ⟨_, by decide, h34⟩
+  · exact ⟨_, by decide, h34⟩
+
+theorem pushVec_swap {α : Type} [AddCommMonoid α] {n : ℕ} (a b : Fin n) (q : Fin n → α) :
+    pushVec (Equiv.swap a b) q = q ∘ Equiv.swap a b := by
+  funext j
+  unfold pushVec
+  have : ∀ i, (Equiv.swap a b i = j) ↔ (i = Equiv.swap a b j) := fun i =>
+    ⟨fun h => by rw [← h, Equiv.swap_apply_self], fun h => by rw [h, Equiv.swap_apply_self]⟩
+  simp only [this, Finset.sum_ite_eq', Finset.mem_univ, ite_true, Function.comp]
+
+/-- The uniform distribution on `Fin 5`. -/
+def symFive : symMinion.obj 5 :=
+  ⟨fun _ => 1 / 5, by simp [Finset.sum_const]⟩
+
+/-- The integer vector `(1, 1, 1, -1, -1)`. -/
+def altFive : altMinion.obj 5 := ⟨![1, 1, 1, -1, -1], by simp [Fin.sum_univ_five]⟩
+
+theorem symFive_swap (a b : Fin 5) : symMinion.minor (Equiv.swap a b) symFive = symFive :=
+  Subtype.ext (by show pushVec _ _ = _; rw [pushVec_swap]; rfl)
+
+theorem altFive_swap01 : altMinion.minor (Equiv.swap (0 : Fin 5) 1) altFive = altFive :=
+  Subtype.ext (by
+    show pushVec _ _ = _
+    rw [pushVec_swap]; funext j; fin_cases j <;> rfl)
+
+theorem altFive_swap12 : altMinion.minor (Equiv.swap (1 : Fin 5) 2) altFive = altFive :=
+  Subtype.ext (by
+    show pushVec _ _ = _
+    rw [pushVec_swap]; funext j; fin_cases j <;> rfl)
+
+theorem altFive_swap34 : altMinion.minor (Equiv.swap (3 : Fin 5) 4) altFive = altFive :=
+  Subtype.ext (by
+    show pushVec _ _ = _
+    rw [pushVec_swap]; funext j; fin_cases j <;> rfl)
+
+/-- **The BLP minion has no homomorphism to the projections.** -/
+theorem isEmpty_hom_symMinion_proj : IsEmpty (symMinion.Hom projMinion) :=
+  isEmpty_hom_proj_of_swaps symFive (symFive_swap _ _) (symFive_swap _ _) (symFive_swap _ _)
+
+/-- **The AIP minion has no homomorphism to the projections.** -/
+theorem isEmpty_hom_altMinion_proj : IsEmpty (altMinion.Hom projMinion) :=
+  isEmpty_hom_proj_of_swaps altFive altFive_swap01 altFive_swap12 altFive_swap34
+
+/-- **The product of the BLP and AIP minions has no homomorphism to the projections.** -/
+theorem isEmpty_hom_symAltMinion_proj : IsEmpty (symAltMinion.Hom projMinion) :=
+  isEmpty_hom_proj_of_swaps (M := symAltMinion) (symFive, altFive)
+    (Prod.ext (symFive_swap _ _) altFive_swap01) (Prod.ext (symFive_swap _ _) altFive_swap12)
+    (Prod.ext (symFive_swap _ _) altFive_swap34)
+
+end PNP.Machine.Minions
+end
+
+/-! ## Source file `CobhamLean/Machine/Minion/AtomProj.lean` (module `CobhamLean.Machine.Minion.AtomProj`). -/
+
+section
+/-!
+# The polymorphisms of positive 1-in-3 are the projections
+
+`polN_atomΓ_eq_proj`: every `n`-ary polymorphism of positive 1-in-3-SAT `{oneInThree}` is a projection
+`x ↦ x i`. The proof: for three vectors `x, y, z` that partition the coordinates, exactly one of
+`f x, f y, f z` is true; hence `f 0 = false`, `f 1 = true`, and `f` is additive on disjoint
+vectors, so `f x` is true iff `x` meets the unique coordinate `i₀` with `f (single i₀)` true.
+
+`atomPolToProj`: the resulting minion homomorphism `Pol(atom) → projMinion` (the projection
+index is unique, `proj_unique`).
+-/
+
+namespace PNP.Machine.Minions
+
+open PNP.Machine.Schaefer PNP.Machine.BoolLP
+
+/-- Exactly one of three bits is true. -/
+def one3 (a b c : Bool) : Bool :=
+  (a && !b && !c) || (!a && b && !c) || (!a && !b && c)
+
+theorem atomRel_eval_eq_one3 (a b c : Bool) : atomRel.eval [a, b, c] = one3 a b c := by
+  cases a <;> cases b <;> cases c <;> rfl
+
+/-- On three vectors partitioning the coordinates, exactly one value of a polymorphism of positive
+1-in-3-SAT is true. -/
+theorem one3_of_polN {n : ℕ} {f : (Fin n → Bool) → Bool} (hf : PolN n atomΓ f)
+    (x y z : Fin n → Bool) (h : ∀ i, one3 (x i) (y i) (z i) = true) :
+    one3 (f x) (f y) (f z) = true := by
+  have := hf atomRel (List.mem_singleton_self _) (fun i => [x i, y i, z i])
+    (fun i => by rw [atomRel_eval_eq_one3]; exact h i)
+  rw [← atomRel_eval_eq_one3]
+  exact this
+
+/-- The indicator of the coordinate `i`. -/
+def single {n : ℕ} (i : Fin n) : Fin n → Bool := fun k => decide (k = i)
+
+theorem f_zero_one {n : ℕ} {f : (Fin n → Bool) → Bool} (hf : PolN n atomΓ f) :
+    f (fun _ => false) = false ∧ f (fun _ => true) = true := by
+  have := one3_of_polN hf (fun _ => false) (fun _ => false) (fun _ => true) (fun _ => rfl)
+  revert this
+  generalize f (fun _ => false) = a
+  generalize f (fun _ => true) = b
+  revert a b
+  decide
+
+theorem f_or_of_disjoint {n : ℕ} {f : (Fin n → Bool) → Bool} (hf : PolN n atomΓ f)
+    (x y : Fin n → Bool) (hxy : ∀ i, (x i && y i) = false) :
+    f (fun i => x i || y i) = (f x || f y) ∧ (f x && f y) = false := by
+  have h₁ := one3_of_polN hf x y (fun i => !(x i || y i)) fun i => by
+    have := hxy i; revert this; cases x i <;> cases y i <;> decide
+  have h₂ := one3_of_polN hf (fun i => x i || y i) (fun _ => false) (fun i => !(x i || y i))
+    fun i => by cases x i <;> cases y i <;> decide
+  rw [(f_zero_one hf).1] at h₂
+  revert h₁ h₂
+  generalize f x = a
+  generalize f y = b
+  generalize f (fun i => x i || y i) = c
+  generalize f (fun i => !(x i || y i)) = d
+  revert a b c d
+  decide
+
+theorem f_indicator {n : ℕ} {f : (Fin n → Bool) → Bool} (hf : PolN n atomΓ f)
+    (s : Finset (Fin n)) :
+    f (fun i => decide (i ∈ s)) = decide (∃ i ∈ s, f (single i) = true) := by
+  induction s using Finset.induction_on with
+  | empty =>
+    simp only [Finset.notMem_empty, decide_false]
+    simpa using (f_zero_one hf).1
+  | insert a s ha ih =>
+    have hd : ∀ i, (single a i && decide (i ∈ s)) = false := fun i => by
+      by_cases h : i = a
+      · subst h; simp [single, ha]
+      · simp [single, h]
+    have key := (f_or_of_disjoint hf (single a) (fun i => decide (i ∈ s)) hd).1
+    have hfun : (fun i => decide (i ∈ insert a s)) =
+        fun i => single a i || decide (i ∈ s) := by
+      funext i; simp [single, Finset.mem_insert]
+    rw [hfun, key, ih]
+    simp [Finset.mem_insert]
+
+/-- **Every polymorphism of positive 1-in-3 is a projection.** -/
+theorem polN_atomΓ_eq_proj {n : ℕ} {f : (Fin n → Bool) → Bool} (hf : PolN n atomΓ f) :
+    ∃ i, f = fun x => x i := by
+  have hall := f_indicator hf Finset.univ
+  have hone : (fun i : Fin n => decide (i ∈ Finset.univ)) = fun _ => true := by
+    funext i; simp
+  rw [hone, (f_zero_one hf).2] at hall
+  obtain ⟨i₀, -, hi₀⟩ := of_decide_eq_true hall.symm
+  have huniq : ∀ j, f (single j) = true → j = i₀ := by
+    intro j hj
+    by_contra hne
+    have := (f_or_of_disjoint hf (single j) (single i₀) fun i => by
+      by_cases h : i = j
+      · subst h; simp [single, hne]
+      · simp [single, h]).2
+    rw [hj, hi₀] at this
+    exact absurd this (by decide)
+  refine ⟨i₀, funext fun x => ?_⟩
+  have hx : x = fun i => decide (i ∈ Finset.univ.filter fun k => x k = true) := by
+    funext i; simp
+  rw [hx, f_indicator hf]
+  simp only [Finset.mem_filter, Finset.mem_univ, true_and, decide_eq_decide]
+  constructor
+  · rintro ⟨i, hi, hfi⟩
+    rwa [← huniq i hfi]
+  · intro h
+    exact ⟨i₀, h, hi₀⟩
+
+/-- The index of a projection is unique. -/
+theorem proj_unique {n : ℕ} {i j : Fin n} (h : (fun x : Fin n → Bool => x i) = fun x => x j) :
+    i = j := by
+  have := congrFun h (single i)
+  simpa [single, eq_comm] using this
+
+/-- **`Pol(atom) → projMinion`**: send a polymorphism of positive 1-in-3-SAT to the index of the projection
+it is. -/
+noncomputable def atomPolToProj : (polMinion atomΓ).Hom projMinion where
+  app n f := Classical.choose (polN_atomΓ_eq_proj f.2)
+  map_minor {n m} π f := by
+    have hf := Classical.choose_spec (polN_atomΓ_eq_proj f.2)
+    have hg := Classical.choose_spec (polN_atomΓ_eq_proj ((polMinion atomΓ).minor π f).2)
+    show Classical.choose _ = π (Classical.choose _)
+    apply proj_unique
+    refine hg.symm.trans ?_
+    funext x
+    exact congrFun hf (x ∘ π)
+
+end PNP.Machine.Minions
+end
+
+/-! ## Source file `CobhamLean/CobhamLeanRoot.lean` (module `CobhamLean.CobhamLeanRoot`). -/
+
+section
 end
 
 end

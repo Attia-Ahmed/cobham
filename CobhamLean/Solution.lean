@@ -14,8 +14,9 @@ public import CobhamLean.Library
 The statements of the main results, proved from the library. The statements are those of
 `CobhamLean/Challenge.lean`, verbatim. The definitions they use are those of
 `CobhamLean/Defs.lean` (repeated verbatim in `CobhamLean/Challenge.lean`), on which the
-generated, `sorry`-free library `CobhamLean/Library.lean` (split into
-`CobhamLean/Library/Part*.lean`) builds; they are listed in `README.md`.
+generated, `sorry`-free library `CobhamLean/Library.lean` (split into the core
+`CobhamLean/Core/Part*.lean` and `CobhamLean/Library/Part*.lean`) builds; they are listed in
+`README.md`.
 -/
 
 @[expose] public section

@@ -6,15 +6,519 @@ Authors: Attia Ahmed
 
 module
 
-public import CobhamLean.Library.Part04
+public import CobhamLean.Core.Part03
 
 /-!
-# Generated library, part 5 of 6
+# Generated library, core part 4 of 4
 
-Source files CobhamLean/Vendor/Complexity/SATVariants.lean to CobhamLean/Machine/Circuit/Tableau.lean of the generated library (see `CobhamLean.Library` for the bundle notes, licences and the full list), in dependency order; this part imports the previous one, so every source file sees all earlier ones.
+Source files CobhamLean/Vendor/Complexity/Restricted/Commands.lean to CobhamLean/Machine/AtomOneInThree.lean of the core of the generated library (see `CobhamLean.Core` for the core and `CobhamLean.Library` for the bundle notes, licences and the full list), in dependency order; this part imports the previous one, so every source file sees all earlier ones.
 -/
 
 @[expose] public section
+
+/-! ## Source file `CobhamLean/Vendor/Complexity/Restricted/Commands.lean` (module `CobhamLean.Vendor.Complexity.Restricted.Commands`). Core-only source: compatibility preamble. 1 proof-step rewrite(s). -/
+
+/-
+Copied from the Palomar entry PALOMAR-2026-10-02-000013
+(RBarish-UTokyo/NPCompleteness-Lean4, commit 3e603e795b44fedcf7d6dd65b7d1e30547ead925,
+file Complexity/Restricted/Commands.lean), released under the Apache License 2.0;
+see licenses/LICENSE-NPCompleteness-Lean4. Changes: import paths renamed
+from `Complexity.*` to `CobhamLean.Vendor.Complexity.*`.
+-/
+
+
+section
+-- Mathlib-compatibility preamble (generated; see the bundle header)
+attribute [-simp] Order.lt_add_one_iff
+attribute [-simp] List.ofFn_const
+/-!
+# Reusable commands for syntactic checks
+
+Small programs in the structured stack language `StackTableauProgram.Command`, with their
+exact behavior and instruction counts:
+
+* `Exec.frame`: a command leaves every register it does not write unchanged;
+* `readUnaryC src dst g`: pop a unary numeral `1…10` from `src`, pushing its ones onto `dst`;
+* `eqU x y t₁ t₂ s`: compare the lengths of `x` and `y`, using the empty temporaries `t₁`, `t₂`
+  and scratch `s`, and restore the temporaries;
+* `header3 w`: pop the unary numeral `3` from `w`, failing on any other header.
+-/
+
+@[expose] public section
+
+namespace Complexity.Restricted
+
+open StackTableauProgram (Command Exec)
+open StackMachine (Registers set)
+
+variable {k : Nat}
+
+/-! ### Frame -/
+
+/-- The registers a command may write. -/
+def writes : Command k → Fin (k + 1) → Bool
+  | .stop _, _ => false
+  | .push j _, i => decide (i = j)
+  | .pop j, i => decide (i = j)
+  | .clear j, i => decide (i = j)
+  | .copy _ dst _, i => decide (i = dst)
+  | .length _ dst _, i => decide (i = dst)
+  | .add _ dst _, i => decide (i = dst)
+  | .multiply _ _ dst counter _, i => decide (i = dst) || decide (i = counter)
+  | .prependNat _ out _, i => decide (i = out)
+  | .prependLiteral _ out _ _, i => decide (i = out)
+  | .seq a b, i => writes a i || writes b i
+  | .ifThenElse t y n, i => writes t i || writes y i || writes n i
+  | .branch _ e z o, i => writes e i || writes z i || writes o i
+  | .repeat j body, i => decide (i = j) || writes body i
+
+theorem exec_frame {c : Command k} {r : Registers k} {t : Nat} {res : Bool × Registers k}
+    (h : Exec c r t res) : ∀ i, writes c i = false → res.2 i = r i := by
+  induction h with
+  | stop b r => intro i _; rfl
+  | push j b r =>
+    intro i hi
+    simp only [writes, decide_eq_false_iff_not] at hi
+    exact StackMachine.set_other _ hi _
+  | pop j r =>
+    intro i hi
+    simp only [writes, decide_eq_false_iff_not] at hi
+    exact StackMachine.set_other _ hi _
+  | clear j r =>
+    intro i hi
+    simp only [writes, decide_eq_false_iff_not] at hi
+    exact StackMachine.set_other _ hi _
+  | copy =>
+    intro i hi
+    simp only [writes, decide_eq_false_iff_not] at hi
+    exact StackMachine.set_other _ hi _
+  | length =>
+    intro i hi
+    simp only [writes, decide_eq_false_iff_not] at hi
+    exact StackMachine.set_other _ hi _
+  | add =>
+    intro i hi
+    simp only [writes, decide_eq_false_iff_not] at hi
+    exact StackMachine.set_other _ hi _
+  | multiply =>
+    intro i hi
+    simp only [writes, Bool.or_eq_false_iff, decide_eq_false_iff_not] at hi
+    simp only [StackMachine.set_other _ hi.1, StackMachine.set_other _ hi.2]
+  | prependNat =>
+    intro i hi
+    simp only [writes, decide_eq_false_iff_not] at hi
+    exact StackMachine.set_other _ hi _
+  | prependLiteral =>
+    intro i hi
+    simp only [writes, decide_eq_false_iff_not] at hi
+    exact StackMachine.set_other _ hi _
+  | seq _ _ ih1 ih2 =>
+    intro i hi
+    simp only [writes, Bool.or_eq_false_iff] at hi
+    exact (ih2 i hi.2).trans (ih1 i hi.1)
+  | seqFailure _ ih =>
+    intro i hi
+    simp only [writes, Bool.or_eq_false_iff] at hi
+    exact ih i hi.1
+  | ifTrue _ _ ih1 ih2 =>
+    intro i hi
+    simp only [writes, Bool.or_eq_false_iff] at hi
+    exact (ih2 i hi.1.2).trans (ih1 i hi.1.1)
+  | ifFalse _ _ ih1 ih2 =>
+    intro i hi
+    simp only [writes, Bool.or_eq_false_iff] at hi
+    exact (ih2 i hi.2).trans (ih1 i hi.1.1)
+  | branchEmpty _ _ ih =>
+    intro i hi
+    simp only [writes, Bool.or_eq_false_iff] at hi
+    exact ih i hi.1.1
+  | branchZero _ _ ih =>
+    intro i hi
+    simp only [writes, Bool.or_eq_false_iff] at hi
+    exact ih i hi.1.2
+  | branchOne _ _ ih =>
+    intro i hi
+    simp only [writes, Bool.or_eq_false_iff] at hi
+    exact ih i hi.2
+  | repeatDone _ => intro i _; rfl
+  | repeatNext _ _ _ ih1 ih2 =>
+    intro i hi
+    have hi' := hi
+    simp only [writes, Bool.or_eq_false_iff, decide_eq_false_iff_not] at hi'
+    have h1 := ih1 i hi'.2
+    simp only at h1
+    rw [ih2 i hi, h1, StackMachine.set_other _ hi'.1]
+  | repeatFailure _ _ ih =>
+    intro i hi
+    simp only [writes, Bool.or_eq_false_iff, decide_eq_false_iff_not] at hi
+    rw [ih i hi.2, StackMachine.set_other _ hi.1]
+
+/-! ### Reading a unary numeral -/
+
+def readUnaryBody (src dst g : Fin (k + 1)) : Command k :=
+  .branch src (.stop false) (.pop src) (.seq (.pop src) (.seq (.push dst true) (.push g true)))
+
+/-- Pop `1^v 0` from `src` and push `v` ones onto `dst`; `g` is an empty loop register. -/
+def readUnaryC (src dst g : Fin (k + 1)) : Command k :=
+  .seq (.push g true) (.repeat g (readUnaryBody src dst g))
+
+/-- The decision, the rest of `src` and the new `dst` of `readUnaryC`. -/
+def unaryModel : SAT.Word → SAT.Word → Bool × SAT.Word × SAT.Word
+  | [], d => (false, [], d)
+  | false :: rest, d => (true, rest, d)
+  | true :: rest, d => unaryModel rest (true :: d)
+
+theorem replicate_append_cons {α : Type} (a : α) (l : List α) :
+    ∀ n, List.replicate n a ++ a :: l = a :: (List.replicate n a ++ l)
+  | 0 => rfl
+  | n + 1 => by simp [List.replicate_succ, replicate_append_cons a l n]
+
+theorem unaryModel_writeNat (n : Nat) (rest d : SAT.Word) :
+    unaryModel (SAT.writeNat n ++ rest) d = (true, rest, List.replicate n true ++ d) := by
+  induction n generalizing d with
+  | zero => rfl
+  | succ n ih =>
+    simp only [SAT.writeNat, List.cons_append, unaryModel, ih, replicate_append_cons,
+      List.replicate_succ, List.cons_append]
+
+theorem unaryModel_length (w d : SAT.Word) :
+    (unaryModel w d).2.1.length + (unaryModel w d).2.2.length ≤ w.length + d.length := by
+  induction w generalizing d with
+  | nil => simp [unaryModel]
+  | cons b rest ih =>
+    cases b with
+    | false => simp [unaryModel]
+    | true =>
+      have := ih (true :: d)
+      simp only [unaryModel, List.length_cons] at this ⊢
+      omega
+
+theorem unaryModel_src_le (w d : SAT.Word) : (unaryModel w d).2.1.length ≤ w.length := by
+  induction w generalizing d with
+  | nil => simp [unaryModel]
+  | cons b rest ih =>
+    cases b with
+    | false => simp [unaryModel]
+    | true =>
+      have := ih (true :: d)
+      simp only [unaryModel, List.length_cons] at this ⊢
+      omega
+
+theorem readUnaryLoop_spec (src dst g : Fin (k + 1)) (hsd : src ≠ dst) (hsg : src ≠ g)
+    (hdg : dst ≠ g) :
+    ∀ (w d : SAT.Word) (r : Registers k), r g = [true] → r src = w → r dst = d →
+      ∃ t r', Exec (.repeat g (readUnaryBody src dst g)) r t ((unaryModel w d).1, r') ∧
+        t ≤ 8 * w.length + 6 ∧ r' src = (unaryModel w d).2.1 ∧
+        r' dst = (unaryModel w d).2.2 ∧ r' g = [] ∧
+        ∀ j, j ≠ src → j ≠ dst → j ≠ g → r' j = r j := by
+  intro w
+  induction w with
+  | nil =>
+    intro d r hg hs hd
+    refine ⟨3, set r g [], ?_, by simp, ?_, ?_, ?_, ?_⟩
+    · have hb : Exec (readUnaryBody src dst g) (set r g []) 2 (false, set r g []) :=
+        Exec.branchEmpty (by simp [StackMachine.set_other _ hsg, hs]) (Exec.stop _ _)
+      exact Exec.repeatFailure hg hb
+    · simp [StackMachine.set_other _ hsg, hs, unaryModel]
+    · simp [StackMachine.set_other _ hdg, hd, unaryModel]
+    · simp
+    · intro j _ _ hj
+      exact StackMachine.set_other _ hj _
+  | cons b rest ih =>
+    intro d r hg hs hd
+    cases b with
+    | false =>
+      let r₁ := set (set r g []) src rest
+      refine ⟨6, r₁, ?_, by simp, ?_, ?_, ?_, ?_⟩
+      · have hb : Exec (readUnaryBody src dst g) (set r g []) 3 (true, r₁) := by
+          have := Exec.pop (k := k) src (set r g [])
+          have hsrc : (set r g []) src = false :: rest := by
+            simp [StackMachine.set_other _ hsg, hs]
+          rw [hsrc] at this
+          exact Exec.branchZero hsrc this
+        have hdone : Exec (.repeat g (readUnaryBody src dst g)) r₁ 2 (true, r₁) :=
+          Exec.repeatDone (by simp [r₁, StackMachine.set_other _ (Ne.symm hsg)])
+        exact Exec.repeatNext hg hb hdone
+      · simp [r₁, unaryModel]
+      · simp [r₁, StackMachine.set_other _ hsd.symm, StackMachine.set_other _ hdg, hd, unaryModel]
+      · simp [r₁, StackMachine.set_other _ (Ne.symm hsg)]
+      · intro j hj1 _ hj3
+        simp [r₁, StackMachine.set_other _ hj1, StackMachine.set_other _ hj3]
+    | true =>
+      let r₁ := set (set (set (set r g []) src rest) dst (true :: d)) g [true]
+      have hsrc : (set r g []) src = true :: rest := by
+        simp [StackMachine.set_other _ hsg, hs]
+      have hb : Exec (readUnaryBody src dst g) (set r g []) 7 (true, r₁) := by
+        have h1 := Exec.pop (k := k) src (set r g [])
+        rw [hsrc] at h1
+        have h2 := Exec.push (k := k) dst true (set (set r g []) src rest)
+        have hd' : (set (set r g []) src rest) dst = d := by
+          simp [StackMachine.set_other _ hsd.symm, StackMachine.set_other _ hdg, hd]
+        rw [hd'] at h2
+        have h3 := Exec.push (k := k) g true (set (set (set r g []) src rest) dst (true :: d))
+        have hg' : (set (set (set r g []) src rest) dst (true :: d)) g = [] := by
+          simp [StackMachine.set_other _ (Ne.symm hdg), StackMachine.set_other _ (Ne.symm hsg)]
+        rw [hg'] at h3
+        exact Exec.branchOne hsrc (Exec.seq h1 (Exec.seq h2 h3))
+      obtain ⟨t, r', he, ht, h1, h2, h3, h4⟩ := ih (true :: d) r₁ (by simp [r₁])
+        (by simp [r₁, StackMachine.set_other _ hsg, StackMachine.set_other _ hsd])
+        (by simp [r₁, StackMachine.set_other _ hdg])
+      refine ⟨7 + t + 1, r', Exec.repeatNext hg hb he, ?_, ?_, ?_, h3, ?_⟩
+      · simp only [List.length_cons]; omega
+      · simpa [unaryModel] using h1
+      · simpa [unaryModel] using h2
+      · intro j hj1 hj2 hj3
+        rw [h4 j hj1 hj2 hj3]
+        simp [r₁, StackMachine.set_other _ hj1, StackMachine.set_other _ hj2,
+          StackMachine.set_other _ hj3]
+
+theorem readUnaryC_spec (src dst g : Fin (k + 1)) (hsd : src ≠ dst) (hsg : src ≠ g)
+    (hdg : dst ≠ g) (r : Registers k) (hg : r g = []) :
+    ∃ t r', Exec (readUnaryC src dst g) r t ((unaryModel (r src) (r dst)).1, r') ∧
+      t ≤ 8 * (r src).length + 8 ∧ r' src = (unaryModel (r src) (r dst)).2.1 ∧
+      r' dst = (unaryModel (r src) (r dst)).2.2 ∧ r' g = [] ∧
+      ∀ j, j ≠ src → j ≠ dst → j ≠ g → r' j = r j := by
+  have hp := Exec.push (k := k) g true r
+  rw [hg] at hp
+  obtain ⟨t, r', he, ht, h1, h2, h3, h4⟩ := readUnaryLoop_spec src dst g hsd hsg hdg (r src)
+    (r dst) (set r g [true]) (by simp) (by simp [StackMachine.set_other _ hsg])
+    (by simp [StackMachine.set_other _ hdg])
+  refine ⟨2 + t, r', Exec.seq hp he, by omega, h1, h2, h3, ?_⟩
+  intro j hj1 hj2 hj3
+  rw [h4 j hj1 hj2 hj3, StackMachine.set_other _ hj3]
+
+/-! ### Comparing lengths -/
+
+def drainBody (y : Fin (k + 1)) : Command k := .branch y (.stop false) (.pop y) (.pop y)
+
+theorem drain_spec (x y : Fin (k + 1)) (hxy : x ≠ y) :
+    ∀ (a b : SAT.Word) (r : Registers k), r x = a → r y = b →
+      ∃ t r', Exec (.repeat x (drainBody y)) r t (decide (a.length ≤ b.length), r') ∧
+        t ≤ 4 * a.length + 3 ∧
+        (a.length ≤ b.length → r' x = [] ∧ (r' y).length = b.length - a.length) ∧
+        (¬ a.length ≤ b.length → r' y = [] ∧ (r' x).length ≤ a.length) ∧
+        ∀ j, j ≠ x → j ≠ y → r' j = r j := by
+  intro a
+  induction a with
+  | nil =>
+    intro b r hx hy
+    refine ⟨2, r, Exec.repeatDone hx, by simp, ?_, ?_, ?_⟩
+    · intro _; exact ⟨hx, by simp [hy]⟩
+    · intro h; simp at h
+    · intro j _ _; rfl
+  | cons c a ih =>
+    intro b r hx hy
+    cases b with
+    | nil =>
+      have hy' : (set r x a) y = [] := by simp [StackMachine.set_other _ (Ne.symm hxy), hy]
+      refine ⟨3, set r x a, ?_, by simp, ?_, ?_, ?_⟩
+      · exact Exec.repeatFailure hx (Exec.branchEmpty hy' (Exec.stop _ _))
+      · intro h; simp at h
+      · intro _; exact ⟨hy', by simp⟩
+      · intro j hj _; exact StackMachine.set_other _ hj _
+    | cons e b =>
+      have hy' : (set r x a) y = e :: b := by simp [StackMachine.set_other _ (Ne.symm hxy), hy]
+      have hb : Exec (drainBody y) (set r x a) 3 (true, set (set r x a) y b) := by
+        have h1 := Exec.pop (k := k) y (set r x a)
+        rw [hy'] at h1
+        cases e
+        · exact Exec.branchZero hy' h1
+        · exact Exec.branchOne hy' h1
+      obtain ⟨t, r', he, ht, h1, h2, h3⟩ := ih b (set (set r x a) y b)
+        (by simp [StackMachine.set_other _ hxy]) (by simp)
+      refine ⟨3 + t + 1, r', ?_, ?_, ?_, ?_, ?_⟩
+      · have := Exec.repeatNext hx hb he
+        simpa using this
+      · simp only [List.length_cons]; omega
+      · intro h
+        simp only [List.length_cons] at h ⊢
+        obtain ⟨h1a, h1b⟩ := h1 (by omega)
+        exact ⟨h1a, by omega⟩
+      · intro h
+        simp only [List.length_cons] at h ⊢
+        obtain ⟨h2a, h2b⟩ := h2 (by omega)
+        exact ⟨h2a, by omega⟩
+      · intro j hj1 hj2
+        rw [h3 j hj1 hj2]
+        simp [StackMachine.set_other _ hj1, StackMachine.set_other _ hj2]
+
+/-- Decide whether `x` and `y` have equal lengths; the temporaries end empty. -/
+def eqU (x y t₁ t₂ s : Fin (k + 1)) : Command k :=
+  .seq (.copy x t₁ s) (.seq (.copy y t₂ s)
+    (.ifThenElse (.repeat t₁ (drainBody t₂))
+      (.branch t₂ (.stop true) (.seq (.clear t₂) (.stop false)) (.seq (.clear t₂) (.stop false)))
+      (.seq (.clear t₁) (.stop false))))
+
+theorem eqU_spec (x y t₁ t₂ s : Fin (k + 1)) (hxt₁ : x ≠ t₁) (hxt₂ : x ≠ t₂) (hxs : x ≠ s)
+    (hyt₁ : y ≠ t₁) (hyt₂ : y ≠ t₂) (hys : y ≠ s) (ht₁₂ : t₁ ≠ t₂) (ht₁s : t₁ ≠ s)
+    (ht₂s : t₂ ≠ s) (r : Registers k) (h₁ : r t₁ = []) (h₂ : r t₂ = []) (hs : r s = []) :
+    ∃ t r', Exec (eqU x y t₁ t₂ s) r t (decide ((r x).length = (r y).length), r') ∧
+      t ≤ 10 * ((r x).length + (r y).length) + 30 ∧ r' = r := by
+  let r₁ := set r t₁ (r x)
+  have hc1 : Exec (.copy x t₁ s) r (0 + 5 * (r x).length + 6) (true, r₁) := by
+    have := Exec.copy (k := k) (r := r) hxt₁ hxs ht₁s hs
+    rwa [h₁] at this
+  let r₂ := set r₁ t₂ (r y)
+  have hc2 : Exec (.copy y t₂ s) r₁ (0 + 5 * (r y).length + 6) (true, r₂) := by
+    have := Exec.copy (k := k) (r := r₁) hyt₂ hys ht₂s
+      (by simp [r₁, StackMachine.set_other _ (Ne.symm ht₁s), hs])
+    have e1 : r₁ t₂ = [] := by simp [r₁, StackMachine.set_other _ (Ne.symm ht₁₂), h₂]
+    have e2 : r₁ y = r y := by simp [r₁, StackMachine.set_other _ hyt₁]
+    rwa [e1, e2] at this
+  obtain ⟨td, r₃, hd, htd, hle, hgt, hfr⟩ := drain_spec t₁ t₂ ht₁₂ (r x) (r y) r₂
+    (by simp [r₂, r₁, StackMachine.set_other _ ht₁₂]) (by simp [r₂])
+  have hback : ∀ (r' : Registers k), r' t₁ = [] → r' t₂ = [] →
+      (∀ j, j ≠ t₁ → j ≠ t₂ → r' j = r₂ j) → r' = r := by
+    intro r' e1 e2 e3
+    funext j
+    by_cases j1 : j = t₁
+    · subst j1; rw [e1, h₁]
+    · by_cases j2 : j = t₂
+      · subst j2; rw [e2, h₂]
+      · rw [e3 j j1 j2]
+        simp [r₂, r₁, StackMachine.set_other _ j1, StackMachine.set_other _ j2]
+  by_cases hab : (r x).length ≤ (r y).length
+  · obtain ⟨hx3, hy3⟩ := hle hab
+    have hdec : decide ((r x).length ≤ (r y).length) = true := by simp [hab]
+    rw [hdec] at hd
+    by_cases heq : (r x).length = (r y).length
+    · have hy0 : r₃ t₂ = [] := List.eq_nil_of_length_eq_zero (by omega)
+      have hbr : Exec (.branch t₂ (.stop true) (.seq (.clear t₂) (.stop false))
+          (.seq (.clear t₂) (.stop false))) r₃ 2 (true, r₃) :=
+        Exec.branchEmpty hy0 (Exec.stop _ _)
+      rw [show decide ((r x).length = (r y).length) = true by simp [heq]]
+      refine ⟨_, r₃, Exec.seq hc1 (Exec.seq hc2 (Exec.ifTrue hd hbr)), ?_,
+        hback r₃ hx3 hy0 hfr⟩
+      · simp [heq] at htd ⊢; omega
+    · obtain ⟨c, tail, hct⟩ : ∃ c tail, r₃ t₂ = c :: tail := by
+        cases h : r₃ t₂ with
+        | nil => rw [h] at hy3; simp at hy3; omega
+        | cons c tail => exact ⟨c, tail, rfl⟩
+      let r₄ := set r₃ t₂ []
+      have hcl : Exec (.seq (.clear t₂) (.stop false)) r₃ ((r₃ t₂).length + 2 + 1) (false, r₄) :=
+        Exec.seq (Exec.clear t₂ r₃) (Exec.stop _ _)
+      have hbr : Exec (.branch t₂ (.stop true) (.seq (.clear t₂) (.stop false))
+          (.seq (.clear t₂) (.stop false))) r₃ ((r₃ t₂).length + 2 + 1 + 1) (false, r₄) := by
+        cases c
+        · exact Exec.branchZero hct hcl
+        · exact Exec.branchOne hct hcl
+      refine ⟨(0 + 5 * (r x).length + 6) + ((0 + 5 * (r y).length + 6) +
+        (td + ((r₃ t₂).length + 2 + 1 + 1))), r₄, ?_, ?_, ?_⟩
+      · have : Exec (eqU x y t₁ t₂ s) r _ (false, r₄) := Exec.seq hc1 (Exec.seq hc2 (Exec.ifTrue hd hbr))
+        simpa [heq] using this
+      · rw [hy3] <;> omega
+      · apply hback r₄ (by simp [r₄, StackMachine.set_other _ ht₁₂, hx3]) (by simp [r₄])
+        intro j hj1 hj2
+        simp [r₄, StackMachine.set_other _ hj2, hfr j hj1 hj2]
+  · obtain ⟨hy3, hx3⟩ := hgt hab
+    have hdec : decide ((r x).length ≤ (r y).length) = false := by simp [hab]
+    rw [hdec] at hd
+    let r₄ := set r₃ t₁ []
+    have hcl : Exec (.seq (.clear t₁) (.stop false)) r₃ ((r₃ t₁).length + 2 + 1) (false, r₄) :=
+      Exec.seq (Exec.clear t₁ r₃) (Exec.stop _ _)
+    refine ⟨(0 + 5 * (r x).length + 6) + ((0 + 5 * (r y).length + 6) +
+      (td + ((r₃ t₁).length + 2 + 1))), r₄, ?_, ?_, ?_⟩
+    · have : Exec (eqU x y t₁ t₂ s) r _ (false, r₄) := Exec.seq hc1 (Exec.seq hc2 (Exec.ifFalse hd hcl))
+      have hne : ¬ (r x).length = (r y).length := by omega
+      simpa [hne] using this
+    · omega
+    · apply hback r₄ (by simp [r₄]) (by simp [r₄, StackMachine.set_other _ (Ne.symm ht₁₂), hy3])
+      intro j hj1 hj2
+      simp [r₄, StackMachine.set_other _ hj1, hfr j hj1 hj2]
+
+/-! ### Popping a fixed header -/
+
+def popOne (w : Fin (k + 1)) (next : Command k) : Command k :=
+  .branch w (.stop false) (.stop false) (.seq (.pop w) next)
+
+/-- Pop the unary numeral `3` (the bits `1110`). -/
+def header3 (w : Fin (k + 1)) : Command k :=
+  popOne w (popOne w (popOne w (.branch w (.stop false) (.pop w) (.stop false))))
+
+def header3Model : SAT.Word → Option SAT.Word
+  | true :: true :: true :: false :: rest => some rest
+  | _ => none
+
+theorem header3_spec (w : Fin (k + 1)) (r : Registers k) :
+    ∃ t r', Exec (header3 w) r t ((header3Model (r w)).isSome, r') ∧ t ≤ 12 ∧
+      (∀ rest, header3Model (r w) = some rest → r' w = rest) ∧
+      ∀ j, j ≠ w → r' j = r j := by
+  match hw : r w with
+  | [] =>
+    refine ⟨2, r, Exec.branchEmpty hw (Exec.stop _ _), by simp, ?_, ?_⟩
+    · intro rest h; simp [header3Model] at h
+    · intro j _; rfl
+  | false :: tail =>
+    refine ⟨2, r, Exec.branchZero hw (Exec.stop _ _), by simp, ?_, ?_⟩
+    · intro rest h; simp [header3Model] at h
+    · intro j _; rfl
+  | true :: tail =>
+    let r₁ := set r w tail
+    have hp1 : Exec (.pop w) r 2 (true, r₁) := by
+      have := Exec.pop (k := k) w r; rwa [hw] at this
+    have fr1 : ∀ j, j ≠ w → r₁ j = r j := fun j hj => StackMachine.set_other _ hj _
+    match ht : tail with
+    | [] =>
+      have hr1 : r₁ w = [] := by simp [r₁, ht]
+      refine ⟨2 + 2 + 1, r₁, Exec.branchOne hw (Exec.seq hp1 (Exec.branchEmpty hr1 (Exec.stop _ _))),
+        by simp, ?_, fr1⟩
+      intro rest h; simp [header3Model] at h
+    | false :: tail2 =>
+      have hr1 : r₁ w = false :: tail2 := by simp [r₁, ht]
+      refine ⟨2 + 2 + 1, r₁, Exec.branchOne hw (Exec.seq hp1 (Exec.branchZero hr1 (Exec.stop _ _))),
+        by simp, ?_, fr1⟩
+      intro rest h; simp [header3Model] at h
+    | true :: tail2 =>
+      have hr1 : r₁ w = true :: tail2 := by simp [r₁, ht]
+      let r₂ := set r₁ w tail2
+      have hp2 : Exec (.pop w) r₁ 2 (true, r₂) := by
+        have := Exec.pop (k := k) w r₁; rwa [hr1] at this
+      have fr2 : ∀ j, j ≠ w → r₂ j = r j := fun j hj => (StackMachine.set_other _ hj _).trans (fr1 j hj)
+      match ht2 : tail2 with
+      | [] =>
+        have hr2 : r₂ w = [] := by simp [r₂, ht2]
+        refine ⟨_, r₂, Exec.branchOne hw (Exec.seq hp1 (Exec.branchOne hr1 (Exec.seq hp2
+          (Exec.branchEmpty hr2 (Exec.stop _ _))))), by simp, ?_, fr2⟩
+        intro rest h; simp [header3Model] at h
+      | false :: tail3 =>
+        have hr2 : r₂ w = false :: tail3 := by simp [r₂, ht2]
+        refine ⟨_, r₂, Exec.branchOne hw (Exec.seq hp1 (Exec.branchOne hr1 (Exec.seq hp2
+          (Exec.branchZero hr2 (Exec.stop _ _))))), by simp, ?_, fr2⟩
+        intro rest h; simp [header3Model] at h
+      | true :: tail3 =>
+        have hr2 : r₂ w = true :: tail3 := by simp [r₂, ht2]
+        let r₃ := set r₂ w tail3
+        have hp3 : Exec (.pop w) r₂ 2 (true, r₃) := by
+          have := Exec.pop (k := k) w r₂; rwa [hr2] at this
+        have fr3 : ∀ j, j ≠ w → r₃ j = r j :=
+          fun j hj => (StackMachine.set_other _ hj _).trans (fr2 j hj)
+        have hr3 : r₃ w = tail3 := by simp [r₃]
+        match ht3 : tail3 with
+        | [] =>
+          refine ⟨_, r₃, Exec.branchOne hw (Exec.seq hp1 (Exec.branchOne hr1 (Exec.seq hp2
+            (Exec.branchOne hr2 (Exec.seq hp3 (Exec.branchEmpty hr3 (Exec.stop _ _))))))),
+            by simp, ?_, fr3⟩
+          intro rest h; simp [header3Model] at h
+        | true :: tail4 =>
+          refine ⟨_, r₃, Exec.branchOne hw (Exec.seq hp1 (Exec.branchOne hr1 (Exec.seq hp2
+            (Exec.branchOne hr2 (Exec.seq hp3 (Exec.branchOne hr3 (Exec.stop _ _))))))),
+            by simp, ?_, fr3⟩
+          intro rest h; simp [header3Model] at h
+        | false :: tail4 =>
+          have hp4 : Exec (.pop w) r₃ 2 (true, set r₃ w tail4) := by
+            have := Exec.pop (k := k) w r₃; rwa [hr3] at this
+          refine ⟨_, set r₃ w tail4, Exec.branchOne hw (Exec.seq hp1 (Exec.branchOne hr1
+            (Exec.seq hp2 (Exec.branchOne hr2 (Exec.seq hp3 (Exec.branchZero hr3 hp4)))))),
+            by simp, ?_, ?_⟩
+          · intro rest h
+            simp [header3Model] at h
+            simp [h]
+          · intro j hj
+            exact (StackMachine.set_other _ hj _).trans (fr3 j hj)
+
+end Complexity.Restricted
+end
+end
 
 /-! ## Source file `CobhamLean/Vendor/Complexity/SATVariants.lean` (module `CobhamLean.Vendor.Complexity.SATVariants`). Core-only source: compatibility preamble. -/
 
@@ -4850,250 +5354,13 @@ end Complexity
 end
 end
 
-/-! ## Source file `CobhamLean/Machine/FailureChainRestricted.lean` (module `CobhamLean.Machine.FailureChainRestricted`). -/
+/-! ## Source file `CobhamLean/Machine/SizeCurve.lean` (module `CobhamLean.Machine.SizeCurve`), core extract: `PNP.Machine.CobhamFP.bitIndex`, `PNP.Machine.CobhamFP.oneInThree_table`, `PNP.Machine.CobhamFP.oneInThree_bitIndex`. The rest of the file is in `CobhamLean.Library`. -/
 
 section
-/-!
-# Restricted SAT entry points for the reduction chain
-
-The generic hub `ExactFailureTarget.ofNPComplete` (`Machine/FailureChain.lean`) turns every
-NP-complete language into an exact entry point: its indicator lies outside Cobham's class iff
-`Nonempty WorldInvariant` (iff `¬ PEqNP`). This file instantiates it for the two restricted
-satisfiability languages proved NP-complete in the vendored
-`Vendor/Complexity/RestrictedSATComplete.lean`:
-
-* `exactThreeSATTarget`: exactly-3-SAT (every clause has exactly three literals on three
-  distinct variables), from `exactThreeSAT_np_complete`;
-* `leOneLeTwoSATTarget`: (≤1,≤2)-SAT (clauses of two or three literals, every variable at most
-  once positive and at most twice negative), from `leOneLeTwoSAT_np_complete`.
-
-For each, the refuter form is equivalent to `¬ PEqNP` and to `¬ PEqNP`. Neither `PEqNP` nor its
-negation is asserted.
--/
 
 namespace PNP.Machine.CobhamFP
 
 open Complexity PNP.Machine
-
-noncomputable section
-
-/-- Entry point: the exactly-3-SAT indicator (exact). -/
-def exactThreeSATTarget : ExactFailureTarget :=
-  ExactFailureTarget.ofNPComplete SAT.ExactThreeSAT exactThreeSAT_np_complete
-
-theorem exactThreeSATTarget_F : exactThreeSATTarget.F = indicator SAT.ExactThreeSAT := rfl
-
-/-- Entry point: the (≤1,≤2)-SAT indicator (exact). -/
-def leOneLeTwoSATTarget : ExactFailureTarget :=
-  ExactFailureTarget.ofNPComplete SAT.LeOneLeTwoSAT leOneLeTwoSAT_np_complete
-
-theorem leOneLeTwoSATTarget_F : leOneLeTwoSATTarget.F = indicator SAT.LeOneLeTwoSAT := rfl
-
-/-- The exactly-3-SAT indicator is outside Cobham's class iff there is a closed invariant. -/
-theorem not_cobham_exactThreeSAT_iff :
-    ¬ Cobham (indicator SAT.ExactThreeSAT) ↔ Nonempty WorldInvariant :=
-  ⟨exactThreeSATTarget.bridge, exactThreeSATTarget.exact⟩
-
-/-- The (≤1,≤2)-SAT indicator is outside Cobham's class iff there is a closed invariant. -/
-theorem not_cobham_leOneLeTwoSAT_iff :
-    ¬ Cobham (indicator SAT.LeOneLeTwoSAT) ↔ Nonempty WorldInvariant :=
-  ⟨leOneLeTwoSATTarget.bridge, leOneLeTwoSATTarget.exact⟩
-
-theorem refuter_exactThreeSAT_iff :
-    Refuter (indicator SAT.ExactThreeSAT) ↔ Nonempty WorldInvariant :=
-  exactThreeSATTarget.refuter_iff
-
-theorem refuter_leOneLeTwoSAT_iff :
-    Refuter (indicator SAT.LeOneLeTwoSAT) ↔ Nonempty WorldInvariant :=
-  leOneLeTwoSATTarget.refuter_iff
-
-theorem refuter_exactThreeSAT_iff_not_pEqNP :
-    Refuter (indicator SAT.ExactThreeSAT) ↔ ¬ PEqNP :=
-  refuter_exactThreeSAT_iff.trans nonempty_worldInvariant_iff
-
-theorem refuter_leOneLeTwoSAT_iff_not_pEqNP :
-    Refuter (indicator SAT.LeOneLeTwoSAT) ↔ ¬ PEqNP :=
-  refuter_leOneLeTwoSAT_iff.trans nonempty_worldInvariant_iff
-
-/-- The restricted refuters are interchangeable with the SAT refuter. -/
-theorem refuter_exactThreeSAT_iff_refuter_sat :
-    Refuter (indicator SAT.ExactThreeSAT) ↔ Refuter satIndicator :=
-  refuter_exactThreeSAT_iff.trans refuter_sat_iff_nonempty.symm
-
-theorem refuter_leOneLeTwoSAT_iff_refuter_sat :
-    Refuter (indicator SAT.LeOneLeTwoSAT) ↔ Refuter satIndicator :=
-  refuter_leOneLeTwoSAT_iff.trans refuter_sat_iff_nonempty.symm
-
-end
-
-end PNP.Machine.CobhamFP
-end
-
-/-! ## Source file `CobhamLean/Machine/SizeCurve.lean` (module `CobhamLean.Machine.SizeCurve`). -/
-
-section
-/-!
-# The program-size curve of a word function
-
-For a word function `F` and a length bound `n`, `sizeCurve F n` is the least size of a Cobham
-program (`WTerm`) that agrees with `F` on every word of length at most `n`.
-
-* `wordsUpTo n`: an explicit list of all words of length at most `n` (`mem_wordsUpTo`).
-* `correctUpTo t F n`: `t` agrees with `F` on all words of length at most `n`; it is decidable
-  for each fixed `t`, `F`, `n` (a finite check over `wordsUpTo n`), when equality of the values
-  of `F` can be evaluated.
-* `exists_correctUpTo`: every `F` and `n` have a correct term, through the finite case table
-  `cobham_restrict` (a function that agrees with `F` on finitely many words and is `[]`
-  elsewhere is in Cobham's class), so `sizeCurve F n` is defined with `Nat.find`.
-* `cobham_iff_sizeCurve_bounded : Cobham F ↔ ∃ B, ∀ n, sizeCurve F n ≤ B`. The converse uses
-  that there are finitely many terms of size at most `B` (`finite_setOf_size_le`, through the
-  injective encoding of length `4 · size`).
-* Corollaries: `¬ PEqNP` iff the size curve of the SAT indicator is unbounded, and the same for
-  the exactly-3-SAT and (≤1,≤2)-SAT indicators.
-* Positive 1-in-3-SAT: `oneInThree : Fin 8 → Bool`, the positive 1-in-3 relation, and `orThree`, the clause
-  relation of exactly-3-SAT; `atom_target` records which of the two the vendored chain uses.
-
-Neither `PEqNP` nor its negation is asserted.
--/
-
-namespace PNP.Machine.CobhamFP
-
-open Complexity PNP.Machine
-
-/-! ### Words of bounded length -/
-
-/-- All words of length at most `n`. -/
-def wordsUpTo : ℕ → List Word
-  | 0 => [[]]
-  | n + 1 => [] :: (wordsUpTo n).flatMap fun w => [false :: w, true :: w]
-
-theorem mem_wordsUpTo {n : ℕ} {x : Word} : x ∈ wordsUpTo n ↔ x.length ≤ n := by
-  induction n generalizing x with
-  | zero => cases x <;> simp [wordsUpTo]
-  | succ n ih =>
-    rcases x with _ | ⟨b, x⟩
-    · simp [wordsUpTo]
-    · cases b <;> simp [wordsUpTo, ih]
-
-theorem finite_setOf_length_le (n : ℕ) : {x : Word | x.length ≤ n}.Finite :=
-  (wordsUpTo n).finite_toSet.subset fun _ hx => mem_wordsUpTo.2 hx
-
-/-! ### Correctness up to a length -/
-
-/-- `t` agrees with `F` on every word of length at most `n`. -/
-def correctUpTo (t : WTerm) (F : Word → Word) (n : ℕ) : Prop :=
-  ∀ x : Word, x.length ≤ n → t.eval x = F x
-
-theorem correctUpTo_iff_forall_mem (t : WTerm) (F : Word → Word) (n : ℕ) :
-    correctUpTo t F n ↔ ∀ x ∈ wordsUpTo n, t.eval x = F x :=
-  forall_congr' fun _ => imp_congr_left mem_wordsUpTo.symm
-
-/-- Correctness up to `n` is a finite check. -/
-instance (t : WTerm) (F : Word → Word) (n : ℕ) : Decidable (correctUpTo t F n) :=
-  decidable_of_iff _ (correctUpTo_iff_forall_mem t F n).symm
-
-example : correctUpTo .id (fun x => x) 2 := by decide
-
-example : correctUpTo .nil (fun _ => []) 3 := by decide
-
-example : ¬ correctUpTo .nil (fun x => x) 1 := by decide
-
-theorem correctUpTo.mono {t : WTerm} {F : Word → Word} {m n : ℕ} (h : correctUpTo t F n)
-    (hmn : m ≤ n) : correctUpTo t F m :=
-  fun x hx => h x (hx.trans hmn)
-
-/-- A function that agrees with `F` on the words of a finite list and is `[]` elsewhere is in
-Cobham's class. -/
-theorem cobham_restrict (F : Word → Word) :
-    ∀ L : List Word, Cobham (fun x => if x ∈ L then F x else [])
-  | [] => (Cobham.nil).congr fun x => by simp
-  | c :: L => (cobham_ite_eq c Cobham.id (cobham_const (F c)) (cobham_restrict F L)).congr
-      fun x => by
-        by_cases h : x = c
-        · subst h; simp
-        · simp [h]
-
-/-- Every function is computed correctly up to every length by some term. -/
-theorem exists_correctUpTo (F : Word → Word) (n : ℕ) : ∃ t : WTerm, correctUpTo t F n := by
-  obtain ⟨t, ht⟩ := exists_wterm_of_cobham (cobham_restrict F (wordsUpTo n))
-  refine ⟨t, fun x hx => ?_⟩
-  rw [ht]
-  simp [mem_wordsUpTo.2 hx]
-
-/-! ### The size curve -/
-
-theorem exists_size_correctUpTo (F : Word → Word) (n : ℕ) :
-    ∃ s, ∃ t : WTerm, t.size ≤ s ∧ correctUpTo t F n :=
-  let ⟨t, ht⟩ := exists_correctUpTo F n
-  ⟨t.size, t, le_rfl, ht⟩
-
-open Classical in
-/-- The least size of a term that agrees with `F` on all words of length at most `n`. -/
-noncomputable def sizeCurve (F : Word → Word) (n : ℕ) : ℕ :=
-  Nat.find (exists_size_correctUpTo F n)
-
-theorem exists_sizeCurve (F : Word → Word) (n : ℕ) :
-    ∃ t : WTerm, t.size ≤ sizeCurve F n ∧ correctUpTo t F n := by
-  classical
-  exact Nat.find_spec (exists_size_correctUpTo F n)
-
-theorem sizeCurve_le {F : Word → Word} {n : ℕ} {t : WTerm} (ht : correctUpTo t F n) :
-    sizeCurve F n ≤ t.size := by
-  classical
-  exact Nat.find_min' (exists_size_correctUpTo F n) ⟨t, le_rfl, ht⟩
-
-/-- There are finitely many terms of size at most `B`. -/
-theorem finite_setOf_size_le (B : ℕ) : {t : WTerm | t.size ≤ B}.Finite := by
-  refine ((finite_setOf_length_le (4 * B)).preimage
-    WTerm.encode_injective.injOn).subset fun t ht => ?_
-  simp only [Set.mem_preimage, Set.mem_ofPred_eq, WTerm.length_encode] at ht ⊢
-  omega
-
-/-- **Cobham's class is the class of bounded size curves.** -/
-theorem cobham_iff_sizeCurve_bounded {F : Word → Word} :
-    Cobham F ↔ ∃ B, ∀ n, sizeCurve F n ≤ B := by
-  constructor
-  · intro hF
-    obtain ⟨t, rfl⟩ := exists_wterm_of_cobham hF
-    exact ⟨t.size, fun n => sizeCurve_le fun _ _ => rfl⟩
-  · rintro ⟨B, hB⟩
-    rw [cobham_iff_exists_wterm]
-    by_contra hne
-    have hfail : ∀ t : WTerm, ∃ x, t.eval x ≠ F x := fun t => by
-      by_contra h
-      push Not at h
-      exact hne ⟨t, funext h⟩
-    classical
-    let len : WTerm → ℕ := fun t => (hfail t).choose.length
-    let N := (finite_setOf_size_le B).toFinset.sup len
-    obtain ⟨t, hts, htc⟩ := exists_sizeCurve F N
-    have hmem : t ∈ (finite_setOf_size_le B).toFinset := by
-      simpa using hts.trans (hB N)
-    exact (hfail t).choose_spec (htc _ (Finset.le_sup (f := len) hmem))
-
-theorem not_cobham_iff_sizeCurve_unbounded {F : Word → Word} :
-    ¬ Cobham F ↔ ∀ B, ∃ n, B < sizeCurve F n := by
-  rw [cobham_iff_sizeCurve_bounded]
-  push Not
-  rfl
-
-/-! ### `¬ PEqNP` as an unbounded size curve -/
-
-theorem not_pEqNP_iff_sizeCurve_unbounded :
-    ¬ PEqNP ↔ ∀ B, ∃ n, B < sizeCurve satIndicator n :=
-  (not_congr pEqNP_iff_cobham_sat).trans not_cobham_iff_sizeCurve_unbounded
-
-theorem not_pEqNP_iff_sizeCurve_exactThreeSAT_unbounded :
-    ¬ PEqNP ↔ ∀ B, ∃ n, B < sizeCurve (indicator SAT.ExactThreeSAT) n :=
-  (nonempty_worldInvariant_iff.symm.trans not_cobham_exactThreeSAT_iff.symm).trans
-    not_cobham_iff_sizeCurve_unbounded
-
-theorem not_pEqNP_iff_sizeCurve_leOneLeTwoSAT_unbounded :
-    ¬ PEqNP ↔ ∀ B, ∃ n, B < sizeCurve (indicator SAT.LeOneLeTwoSAT) n :=
-  (nonempty_worldInvariant_iff.symm.trans not_cobham_leOneLeTwoSAT_iff.symm).trans
-    not_cobham_iff_sizeCurve_unbounded
-
-/-! ### Positive 1-in-3-SAT -/
 
 /-- The index of three bits `(a, b, c)`: `4a + 2b + c` (`a` is the most significant bit). -/
 def bitIndex (a b c : Bool) : Fin 8 :=
@@ -5107,35 +5374,6 @@ theorem oneInThree_table :
 theorem oneInThree_bitIndex (a b c : Bool) :
     oneInThree (bitIndex a b c) = ([a, b, c].count true == 1) := by
   cases a <;> cases b <;> cases c <;> decide
-
-/-- The clause relation of exactly-3-SAT: a three-literal clause is false exactly when all three
-literal values are false, i.e. the relation `{0,1}³ \ {000}`. -/
-def orThree (i : Fin 8) : Bool :=
-  i.val != 0
-
-theorem evalClause_three (v : SAT.Assignment) (l₁ l₂ l₃ : SAT.Literal) :
-    SAT.evalClause v [l₁, l₂, l₃] =
-      orThree (bitIndex (SAT.evalLiteral v l₁) (SAT.evalLiteral v l₂) (SAT.evalLiteral v l₃)) := by
-  simp only [SAT.evalClause, List.any_cons, List.any_nil, Bool.or_false]
-  cases SAT.evalLiteral v l₁ <;> cases SAT.evalLiteral v l₂ <;> cases SAT.evalLiteral v l₃ <;>
-    decide
-
-theorem oneInThree_ne_orThree : oneInThree ≠ orThree := fun h => by
-  have := congrFun h 3
-  revert this
-  decide
-
-/-- **Atom target.** The vendored `SAT.ExactThreeSAT` is *not* positive 1-in-3-SAT: it is
-exactly-3-SAT with negated literals allowed (every clause has three literals on three distinct
-variables), and a clause is satisfied under the relation `orThree` (`evalClause_three`), not
-`oneInThree` (`oneInThree_ne_orThree`). Positive 1-in-3-SAT is not in the vendored library.
-What is linked is the exactly-3-SAT indicator: its size curve is unbounded iff `¬ PEqNP`. -/
-theorem atom_target :
-    (∀ (v : SAT.Assignment) (l₁ l₂ l₃ : SAT.Literal), SAT.evalClause v [l₁, l₂, l₃] =
-      orThree (bitIndex (SAT.evalLiteral v l₁) (SAT.evalLiteral v l₂)
-        (SAT.evalLiteral v l₃))) ∧
-    (¬ PEqNP ↔ ∀ B, ∃ n, B < sizeCurve (indicator SAT.ExactThreeSAT) n) :=
-  ⟨evalClause_three, not_pEqNP_iff_sizeCurve_exactThreeSAT_unbounded⟩
 
 end PNP.Machine.CobhamFP
 end
@@ -5992,31 +6230,9 @@ theorem oneInThreeSAT_npHard : NPHard OneInThreeSAT := fun _ hA => polyRed_oneIn
 end PNP.Machine.Atom
 end
 
-/-! ## Source file `CobhamLean/Machine/AtomOneInThree.lean` (module `CobhamLean.Machine.AtomOneInThree`). -/
+/-! ## Source file `CobhamLean/Machine/AtomOneInThree.lean` (module `CobhamLean.Machine.AtomOneInThree`), core extract: `PNP.Machine.CobhamFP.oneInThreeSAT_np_complete` and the two non-vacuity examples. The rest of the file is in `CobhamLean.Library`. -/
 
 section
-/-!
-# Positive 1-in-3-SAT
-
-`Machine/SizeCurve.lean` defines the 1-in-3 relation `oneInThree`, the ternary relation `{001, 010, 100}`,
-and records (`atom_target`) that the NP-complete restricted target of the vendored library is
-exactly-3-SAT, whose clause relation is `orThree`, not `oneInThree`. This file closes that gap:
-the language of positive 1-in-3-SAT is NP-complete in the vendored machine model, and it is an exact entry
-point of the reduction chain.
-
-* `PNP.Machine.Atom.OneInThreeSAT` (`Machine/Atom/Gadget.lean`): positive 1-in-3-SAT, the codes
-  `SAT.encode f` of formulas whose clauses have three positive literals on distinct variables,
-  with an assignment making exactly one variable true per clause; on a clause `[x, y, z]` this
-  is `oneInThree (bitIndex (a x) (a y) (a z))` (`exactlyOne_iff_oneInThree`).
-* `oneInThreeSAT_inNP` (`Machine/Atom/Membership.lean`) and `oneInThreeSAT_npHard`
-  (`Machine/Atom/Hardness.lean`, through the clause gadget at every clause node of the vendored
-  exactly-3 Cook–Levin program; `exactThreeSAT_polyRed_oneInThreeSAT` is an instance).
-* `oneInThreeSAT_np_complete`, the hub instance `oneInThreeTarget`, `not_cobham_oneInThree_iff`,
-  `refuter_oneInThree_iff_not_pEqNP`, and `not_pEqNP_iff_sizeCurve_oneInThree_unbounded`: the
-  size curve of the indicator of positive 1-in-3-SAT is unbounded iff `¬ PEqNP`.
-
-Neither `PEqNP` nor its negation is asserted.
--/
 
 namespace PNP.Machine.CobhamFP
 
@@ -6027,42 +6243,6 @@ noncomputable section
 /-- **Positive 1-in-3-SAT is NP-complete** (vendored machine model). -/
 theorem oneInThreeSAT_np_complete : NPComplete OneInThreeSAT :=
   ⟨oneInThreeSAT_inNP, oneInThreeSAT_npHard⟩
-
-/-- Entry point: the positive 1-in-3-SAT indicator (exact). -/
-def oneInThreeTarget : ExactFailureTarget :=
-  ExactFailureTarget.ofNPComplete OneInThreeSAT oneInThreeSAT_np_complete
-
-theorem oneInThreeTarget_F : oneInThreeTarget.F = indicator OneInThreeSAT := rfl
-
-/-- The positive 1-in-3-SAT indicator is outside Cobham's class iff there is a closed
-invariant. -/
-theorem not_cobham_oneInThree_iff :
-    ¬ Cobham (indicator OneInThreeSAT) ↔ Nonempty WorldInvariant :=
-  ⟨oneInThreeTarget.bridge, oneInThreeTarget.exact⟩
-
-theorem refuter_oneInThree_iff : Refuter (indicator OneInThreeSAT) ↔ Nonempty WorldInvariant :=
-  oneInThreeTarget.refuter_iff
-
-theorem refuter_oneInThree_iff_not_pEqNP : Refuter (indicator OneInThreeSAT) ↔ ¬ PEqNP :=
-  refuter_oneInThree_iff.trans nonempty_worldInvariant_iff
-
-theorem refuter_oneInThree_iff_refuter_sat :
-    Refuter (indicator OneInThreeSAT) ↔ Refuter satIndicator :=
-  refuter_oneInThree_iff.trans refuter_sat_iff_nonempty.symm
-
-/-- **`¬ PEqNP` as the size curve of positive 1-in-3-SAT.** -/
-theorem not_pEqNP_iff_sizeCurve_oneInThree_unbounded :
-    ¬ PEqNP ↔ ∀ B, ∃ n, B < sizeCurve (indicator OneInThreeSAT) n :=
-  (nonempty_worldInvariant_iff.symm.trans not_cobham_oneInThree_iff.symm).trans
-    not_cobham_iff_sizeCurve_unbounded
-
-/-- **Positive 1-in-3-SAT gap is closed.** The clause relation of `OneInThreeSAT` is positive 1-in-3-SAT
-`oneInThree`, and the size curve of its indicator is unbounded iff `¬ PEqNP`. -/
-theorem atom_closed :
-    (∀ (a : SAT.Assignment) (x y z : ℕ), ExactlyOne a [P x, P y, P z] ↔
-      oneInThree (bitIndex (a x) (a y) (a z)) = true) ∧
-    (¬ PEqNP ↔ ∀ B, ∃ n, B < sizeCurve (indicator OneInThreeSAT) n) :=
-  ⟨exactlyOne_iff_oneInThree, not_pEqNP_iff_sizeCurve_oneInThree_unbounded⟩
 
 /-- Non-vacuity: the one-clause formula `R(x₀, x₁, x₂)` is in the language. -/
 example : OneInThreeSAT (SAT.encode [[P 0, P 1, P 2]]) := by
@@ -6091,1452 +6271,6 @@ example : ¬ OneInThreeSatisfiable [[P 0, P 1, P 2], [P 0, P 1, P 3], [P 2, P 3,
 end
 
 end PNP.Machine.CobhamFP
-end
-
-/-! ## Source file `CobhamLean/Machine/FailureNoGo.lean` (module `CobhamLean.Machine.FailureNoGo`). -/
-
-section
-/-!
-# No-go lemmas for separating properties of Cobham's class
-
-Each lemma below says that a whole class of candidate separating properties (measures, inverter-side
-measures, closure arguments, stage hierarchies) cannot separate the SAT indicator from Cobham's
-class. They are checks to run on a candidate before any work is spent on it.
-
-* **NG1, ceiling.** If a Cobham program `f₀` has measure at least that of the SAT indicator at
-  every size (or after a reindexing absorbed by the bounds), the measure is no separating property
-  (`not_satExceeds_of_dominated`, `BoundedMeasure.not_dominated`,
-  `BoundedMeasure.not_dominated_reindex`). In particular, a measure with a pointwise ceiling
-  attained by a Cobham program is no bounded measure (`not_boundedMeasure_of_cap_attained`).
-* **NG2, involution ceiling.** A measure that is bounded on Cobham's class cannot make every inverter
-  of a Cobham map that is its own inverse on its range large: the map inverts itself
-  (`not_inverseHard_of_selfInverse`, `not_inverseHard_of_involutive`). The maps
-  `T_h ⟨x, b⟩ = ⟨x, b ⊕ [head of h x is true]⟩` (flip the first bit of `b`) are such maps for every
-  Cobham `h` (`cobham_condFlipMap`, `invertsOnRange_condFlipMap`).
-* **NG8 (a), trivial oracle check.** A closure argument that works for every added base piece
-  also works when the added piece is the SAT indicator itself (`no_oracleUniform_invariant`,
-  `WorldInvariant.not_closedWith_sat`, `CobhamWith`). `no_oracleUniform_invariant` is a
-  tautological record (instantiate `O := satIndicator`); no theorem here relates `CobhamWith O`
-  to an oracle P vs NP statement in the sense of Baker–Gill–Solovay.
-* **NG6, the recursion field reduces to one function.** A property with the six base fields and
-  the composition and pairing fields (no recursion field) that holds at the universal reader
-  `univOut` holds on the whole class (`CompPairClosed.cobham_sub`), so a closed invariant is the
-  same as such a property that holds at `univOut` and fails at SAT
-  (`nonempty_worldInvariant_iff_universal`, a reformulation of `¬ PEqNP`).
-* **NG5, stage collapse.** The recursion-nesting hierarchy `LrnStage` exhausts Cobham's class at
-  one fixed level `K` (`lrnStage_collapse`); the derivation-depth layers `CobhamDepth k` are
-  finite sets of functions (`cobhamDepth_finite`).
-
-Neither `PEqNP` nor its negation is asserted.
--/
-
-namespace PNP.Machine.CobhamFP
-
-open Complexity PNP.Machine PNP.Machine.Pairing PNP.Machine.OneWay PNP.Machine.Arith
-
-noncomputable section
-
-/-! ### NG1. Ceiling lemma -/
-
-/-- **Ceiling lemma, reindexed form.** Let `μ` be bounded on Cobham's class by the family `B`, and let a
-Cobham program `f₀` dominate the SAT indicator after a reindexing `q` that the family absorbs
-(`B c (q n) ≤ B c' n`). Then `μ` does not exceed every bound on SAT.
-
-Kills: every measure for which some easy program is at least as large as SAT at every size. -/
-theorem not_satExceeds_of_dominated_reindex {μ : (Word → Word) → ℕ → ℕ} {B : ℕ → ℕ → ℕ}
-    (hworld : ∀ g, Cobham g → ∃ c, ∀ n, μ g n ≤ B c n)
-    {f₀ : Word → Word} (h₀ : Cobham f₀) (q : ℕ → ℕ) (hq : ∀ c, ∃ c', ∀ n, B c (q n) ≤ B c' n)
-    (hdom : ∀ n, μ satIndicator n ≤ μ f₀ (q n)) :
-    ¬ ∀ c, ∃ n, B c n < μ satIndicator n := by
-  intro hS
-  obtain ⟨c, hc⟩ := hworld f₀ h₀
-  obtain ⟨c', hc'⟩ := hq c
-  obtain ⟨n, hn⟩ := hS c'
-  exact absurd (((hdom n).trans (hc (q n))).trans (hc' n)) (not_le.2 hn)
-
-/-- **Ceiling lemma.** A measure bounded on Cobham's class, and dominated on SAT pointwise by one Cobham
-program, does not exceed every bound on SAT. -/
-theorem not_satExceeds_of_dominated {μ : (Word → Word) → ℕ → ℕ} {B : ℕ → ℕ → ℕ}
-    (hworld : ∀ g, Cobham g → ∃ c, ∀ n, μ g n ≤ B c n)
-    {f₀ : Word → Word} (h₀ : Cobham f₀) (hdom : ∀ n, μ satIndicator n ≤ μ f₀ n) :
-    ¬ ∀ c, ∃ n, B c n < μ satIndicator n :=
-  not_satExceeds_of_dominated_reindex hworld h₀ id (fun c => ⟨c, fun _ => le_rfl⟩) hdom
-
-/-- The closure fields of a bounded measure bound it on every Cobham function. -/
-theorem BoundedMeasure.bounded_of_cobham (M : BoundedMeasure) {g : Word → Word} (hg : Cobham g) :
-    ∃ c, ∀ n, M.μ g n ≤ M.B c n :=
-  cobham_sub_invariant M.toWorldInvariant hg
-
-/-- **NG1 for bounded measures, reindexed.** -/
-theorem BoundedMeasure.not_dominated_reindex (M : BoundedMeasure) {f₀ : Word → Word}
-    (h₀ : Cobham f₀) (q : ℕ → ℕ) (hq : ∀ c, ∃ c', ∀ n, M.B c (q n) ≤ M.B c' n)
-    (hdom : ∀ n, M.μ satIndicator n ≤ M.μ f₀ (q n)) : False :=
-  not_satExceeds_of_dominated_reindex (fun _ hg => M.bounded_of_cobham hg) h₀ q hq hdom
-    M.sat_exceeds
-
-/-- **NG1 for bounded measures.** A bounded measure cannot be dominated on SAT by a Cobham
-program. -/
-theorem BoundedMeasure.not_dominated (M : BoundedMeasure) {f₀ : Word → Word} (h₀ : Cobham f₀)
-    (hdom : ∀ n, M.μ satIndicator n ≤ M.μ f₀ n) : False :=
-  M.not_dominated_reindex h₀ id (fun c => ⟨c, fun _ => le_rfl⟩) hdom
-
-/-- **Cap form.** If `μ` never exceeds `cap` and a Cobham program attains `cap` at every size, then
-no bound family makes `μ` a bounded measure.
-
-Kills: truth-table style measures whose maximum is reached by an easy function (parity, AND,
-palindrome, sorting the bits). -/
-theorem not_boundedMeasure_of_cap_attained (μ : (Word → Word) → ℕ → ℕ) (cap : ℕ → ℕ)
-    (hcap : ∀ f n, μ f n ≤ cap n) {f₀ : Word → Word} (h₀ : Cobham f₀)
-    (hatt : ∀ n, μ f₀ n = cap n) : ¬ ∃ M : BoundedMeasure, M.μ = μ := by
-  rintro ⟨M, rfl⟩
-  exact M.not_dominated h₀ fun n => (hatt n).symm ▸ hcap _ n
-
-/-- The truncated output length on the all-ones input, `min n |f 1ⁿ|`. -/
-def truncOutLength (f : Word → Word) (n : ℕ) : ℕ := min n (f (List.replicate n true)).length
-
-/-- An instance of the cap form: the identity attains the cap `n` of `truncOutLength`, so it is
-no bounded measure, whatever the bound family. -/
-example : ¬ ∃ M : BoundedMeasure, M.μ = truncOutLength :=
-  not_boundedMeasure_of_cap_attained truncOutLength id (fun _ _ => min_le_left _ _) Cobham.id
-    fun n => by simp [truncOutLength]
-
-/-- The hypotheses of `not_satExceeds_of_dominated` are satisfiable: `truncOutLength` is bounded
-on Cobham's class by `B c n = n`, and the identity dominates every function. -/
-example : ¬ ∀ _c : ℕ, ∃ n, n < truncOutLength satIndicator n :=
-  not_satExceeds_of_dominated (B := fun _ n => n) (fun _ _ => ⟨0, fun _ => min_le_left _ _⟩)
-    Cobham.id fun n => by simp [truncOutLength]
-
-/-! ### NG2. Involution ceiling -/
-
-/-- **Involution ceiling.** Let `μ` be bounded on Cobham's class by `B`. If a Cobham program `f` is its own
-inverse on its range, then not every inverter of `f` has `μ` above every bound: `f` itself is a
-Cobham inverter.
-
-Kills: every inverse-side measure that a self-inverse easy map saturates. -/
-theorem not_inverseHard_of_selfInverse {μ : (Word → Word) → ℕ → ℕ} {B : ℕ → ℕ → ℕ}
-    (hworld : ∀ g, Cobham g → ∃ c, ∀ n, μ g n ≤ B c n)
-    {f : Word → Word} (hf : Cobham f) (hinv : InvertsOnRange f f) :
-    ¬ ∀ g, InvertsOnRange f g → ∀ c, ∃ n, B c n < μ g n := by
-  intro h
-  obtain ⟨c, hc⟩ := hworld f hf
-  obtain ⟨n, hn⟩ := h f hinv c
-  exact absurd (hc n) (not_le.2 hn)
-
-theorem invertsOnRange_self_of_involutive {f : Word → Word} (h : Function.Involutive f) :
-    InvertsOnRange f f := fun y _ => h y
-
-/-- **Involution ceiling, involutive form.** -/
-theorem not_inverseHard_of_involutive {μ : (Word → Word) → ℕ → ℕ} {B : ℕ → ℕ → ℕ}
-    (hworld : ∀ g, Cobham g → ∃ c, ∀ n, μ g n ≤ B c n)
-    {f : Word → Word} (hf : Cobham f) (hinv : Function.Involutive f) :
-    ¬ ∀ g, InvertsOnRange f g → ∀ c, ∃ n, B c n < μ g n :=
-  not_inverseHard_of_selfInverse hworld hf (invertsOnRange_self_of_involutive hinv)
-
-/-- Flip the first bit of a word (`[] ↦ []`). -/
-def flipHead (w : Word) : Word := headCase w [] (true :: w.tail) (false :: w.tail)
-
-theorem flipHead_flipHead (w : Word) : flipHead (flipHead w) = w := by
-  rcases w with _ | ⟨_ | _, w⟩ <;> rfl
-
-theorem cobham_flipHead : Cobham flipHead :=
-  cobham_headCase Cobham.id Cobham.nil (Cobham.comp (Cobham.cons true) cobham_tail)
-    (Cobham.comp (Cobham.cons false) cobham_tail)
-
-/-- `b ⊕ [head of a is true]`: flip the first bit of `b` when `a` starts with `true`. -/
-def condFlip (a b : Word) : Word := headCase a b b (flipHead b)
-
-theorem condFlip_condFlip (a b : Word) : condFlip a (condFlip a b) = b := by
-  rcases a with _ | ⟨_ | _, a⟩ <;> simp [condFlip, headCase, flipHead_flipHead]
-
-/-- The map `T_h ⟨x, b⟩ = ⟨x, b ⊕ [head of h x is true]⟩`. -/
-def condFlipMap (h : Word → Word) (w : Word) : Word :=
-  pairWords (pairFst w) (condFlip (h (pairFst w)) (pairSnd w))
-
-theorem cobham_condFlipMap {h : Word → Word} (hh : Cobham h) : Cobham (condFlipMap h) :=
-  Cobham.pair Cobham.fst (cobham_headCase (Cobham.comp hh Cobham.fst) Cobham.snd Cobham.snd
-    (Cobham.comp cobham_flipHead Cobham.snd))
-
-/-- `T_h` is its own inverse on its range (it is involutive on pair words). -/
-theorem invertsOnRange_condFlipMap (h : Word → Word) :
-    InvertsOnRange (condFlipMap h) (condFlipMap h) := by
-  rintro _ ⟨w, rfl⟩
-  simp [condFlipMap, condFlip_condFlip]
-
-/-- An instance of NG2 with satisfiable hypotheses: for `T_h`, with `h` the identity, and any
-measure bounded on Cobham's class (here `μ = 0`), not every inverter is above every bound. -/
-example : ¬ ∀ g, InvertsOnRange (condFlipMap id) g → ∀ c : ℕ, ∃ n : ℕ, c < (fun _ _ => 0) g n :=
-  not_inverseHard_of_selfInverse (μ := fun _ _ => 0) (B := fun c _ => c)
-    (fun _ _ => ⟨0, fun _ => le_rfl⟩) (cobham_condFlipMap Cobham.id) (invertsOnRange_condFlipMap id)
-
-/-! ### NG8 (a). Relativization for Cobham's class -/
-
-/-- `P` is closed under the closure rules of Cobham's class and contains the added base piece `O`. -/
-def WorldClosedWith (O : Word → Word) (P : (Word → Word) → Prop) : Prop :=
-  (∃ W : WorldClosed, W.P = P) ∧ P O
-
-/-- **Closure-only arguments are useless** (a tautological record; the name is kept). If for every
-added base piece `O` the property `Φ O` is closed under the closure rules of Cobham's class and contains `O`, then
-not every `Φ O` excludes the SAT indicator: take `O` to be the SAT indicator. The proof is the
-instantiation `O := satIndicator` of `hΦ`; the closure part of `WorldClosedWith` is not used,
-and nothing here is a relativization theorem (no oracle P vs NP statement is involved).
-
-Records: a candidate invariant whose definition is uniform in an arbitrary extra base piece
-cannot exclude that piece when it is the SAT indicator. -/
-theorem no_oracleUniform_invariant (Φ : (Word → Word) → (Word → Word) → Prop)
-    (hΦ : ∀ O, WorldClosedWith O (Φ O)) : ¬ ∀ O, ¬ Φ O satIndicator :=
-  fun h => h satIndicator (hΦ satIndicator).2
-
-/-- No closed invariant is closed with the SAT indicator as an added piece. -/
-theorem WorldInvariant.not_closedWith_sat (I : WorldInvariant) :
-    ¬ WorldClosedWith satIndicator I.P :=
-  fun h => I.sat_fails h.2
-
-/-- The hypothesis of `no_oracleUniform_invariant` is satisfiable: the trivial property. -/
-example : ∀ O, WorldClosedWith O (fun _ => True) := fun _ =>
-  ⟨⟨{ P := fun _ => True, base_id := trivial, base_nil := trivial, base_cons := fun _ => trivial,
-      base_fst := trivial, base_snd := trivial, base_smash := trivial,
-      comp := fun _ _ => trivial, pair := fun _ _ => trivial,
-      lrn := fun _ _ _ _ _ => trivial }, rfl⟩, trivial⟩
-
-/-- Cobham's class with one added base function `O` (the relativized class). -/
-inductive CobhamWith (O : Word → Word) : (Word → Word) → Prop
-  | oracle : CobhamWith O O
-  | id : CobhamWith O fun x => x
-  | nil : CobhamWith O fun _ => []
-  | cons (b : Bool) : CobhamWith O fun x => b :: x
-  | fst : CobhamWith O pairFst
-  | snd : CobhamWith O pairSnd
-  | smash : CobhamWith O smash
-  | comp {f g : Word → Word} : CobhamWith O f → CobhamWith O g → CobhamWith O fun x => f (g x)
-  | pair {f g : Word → Word} : CobhamWith O f → CobhamWith O g →
-      CobhamWith O fun x => pairWords (f x) (g x)
-  | lrn {g h₀ h₁ k : Word → Word} : CobhamWith O g → CobhamWith O h₀ → CobhamWith O h₁ →
-      CobhamWith O k → (∀ x y, (recNotation g h₀ h₁ y x).length ≤ (k (pairWords x y)).length) →
-      CobhamWith O fun w => recNotation g h₀ h₁ (pairSnd w) (pairFst w)
-
-/-- A property closed with the added piece `O` holds on the whole relativized class. -/
-theorem WorldClosedWith.sub {O : Word → Word} {P : (Word → Word) → Prop}
-    (hP : WorldClosedWith O P) {f : Word → Word} (hf : CobhamWith O f) : P f := by
-  obtain ⟨⟨W, rfl⟩, hO⟩ := hP
-  induction hf with
-  | oracle => exact hO
-  | id => exact W.base_id
-  | nil => exact W.base_nil
-  | cons b => exact W.base_cons b
-  | fst => exact W.base_fst
-  | snd => exact W.base_snd
-  | smash => exact W.base_smash
-  | comp _ _ hf hg => exact W.comp hf hg
-  | pair _ _ hf hg => exact W.pair hf hg
-  | lrn _ _ _ _ hb hg hh₀ hh₁ hk => exact W.lrn hg hh₀ hh₁ hk hb
-
-/-- **Relativized form.** A closure argument that works with the SAT indicator as an added piece
-puts every function of the SAT-relativized class into the property. -/
-theorem WorldClosedWith.sat_sub {P : (Word → Word) → Prop} (hP : WorldClosedWith satIndicator P)
-    {f : Word → Word} (hf : CobhamWith satIndicator f) : P f :=
-  hP.sub hf
-
-/-! ### NG6. The recursion field reduces to one function -/
-
-/-- The closure pattern of Cobham's class without the recursion field. -/
-structure CompPairClosed (P : (Word → Word) → Prop) : Prop where
-  base_id : P fun x => x
-  base_nil : P fun _ => []
-  base_cons (b : Bool) : P fun x => b :: x
-  base_fst : P pairFst
-  base_snd : P pairSnd
-  base_smash : P smash
-  comp {f g : Word → Word} : P f → P g → P fun x => f (g x)
-  pair {f g : Word → Word} : P f → P g → P fun x => pairWords (f x) (g x)
-
-namespace CompPairClosed
-
-variable {P : (Word → Word) → Prop}
-
-theorem congr (_hP : CompPairClosed P) {f g : Word → Word} (hf : P f) (h : ∀ x, f x = g x) : P g :=
-  (funext h : f = g) ▸ hf
-
-theorem const (hP : CompPairClosed P) : ∀ c : Word, P fun _ => c
-  | [] => hP.base_nil
-  | b :: c => hP.comp (hP.base_cons b) (hP.const c)
-
-theorem pw (hP : CompPairClosed P) : ∀ e, P (pw e)
-  | 0 => hP.const [true]
-  | e + 1 => hP.congr (hP.comp hP.base_smash (hP.pair (hP.pw e) (hP.base_cons true))) fun _ => rfl
-
-end CompPairClosed
-
-/-- A clock built without recursion: `smash ⟨pw e x, 1^a⟩`, of length `(|x| + 1)^e · a`. -/
-def lrnFreeClock (a e : ℕ) (x : Word) : Word :=
-  smash (pairWords (pw e x) (List.replicate a true))
-
-theorem length_lrnFreeClock (a e : ℕ) (x : Word) :
-    (lrnFreeClock a e x).length = (x.length + 1) ^ e * a := by
-  simp [lrnFreeClock, smash, length_pw]
-
-theorem powerBound_le_length_lrnFreeClock (a e : ℕ) (x : Word) :
-    powerBound a e x.length ≤ (lrnFreeClock a e x).length := by
-  rw [length_lrnFreeClock, powerBound_eq, mul_comm]
-
-theorem CompPairClosed.lrnFreeClock {P : (Word → Word) → Prop} (hP : CompPairClosed P)
-    (a e : ℕ) : P (CobhamFP.lrnFreeClock a e) :=
-  hP.congr (hP.comp hP.base_smash (hP.pair (hP.pw e) (hP.const _))) fun _ => rfl
-
-/-- **Normal form with a recursion-free clock.** -/
-theorem normalForm_lrnFree {f : Word → Word} (hf : Cobham f) :
-    ∃ (c : Word) (a e : ℕ), ∀ x,
-      f x = univOut (pairWords c (pairWords x (lrnFreeClock a e x))) := by
-  obtain ⟨t, rfl⟩ := exists_wterm_of_cobham hf
-  obtain ⟨a, e, h⟩ := WTerm.exists_stepCost_le_powerBound t
-  refine ⟨t.encode, a, e, fun x => ?_⟩
-  simp only [univOut]
-  rw [universalSteps_encode t x _ ((h x).trans (powerBound_le_length_lrnFreeClock a e x))]
-  rfl
-
-/-- **NG6.** A property with the base, composition and pairing fields that holds at the universal
-reader `univOut` holds on the whole class. All recursion of Cobham's class sits in `univOut`.
-
-Kills (diagnostic): any candidate closed under composition and pairing must say why it holds at
-the one explicit function `univOut` and fails at SAT; its recursion field adds nothing else. -/
-theorem CompPairClosed.cobham_sub {P : (Word → Word) → Prop} (hP : CompPairClosed P)
-    (hU : P univOut) {f : Word → Word} (hf : Cobham f) : P f := by
-  obtain ⟨c, a, e, h⟩ := normalForm_lrnFree hf
-  exact hP.congr (hP.comp hU (hP.pair (hP.const c) (hP.pair hP.base_id (hP.lrnFreeClock a e))))
-    fun x => (h x).symm
-
-theorem WorldClosed.compPairClosed (W : WorldClosed) : CompPairClosed W.P where
-  base_id := W.base_id
-  base_nil := W.base_nil
-  base_cons := W.base_cons
-  base_fst := W.base_fst
-  base_snd := W.base_snd
-  base_smash := W.base_smash
-  comp := W.comp
-  pair := W.pair
-
-/-- **NG6, reformulation of `¬ PEqNP`.** A closed invariant exists iff some property closed under
-the base, composition and pairing fields holds at `univOut` and fails at SAT. -/
-theorem nonempty_worldInvariant_iff_universal : Nonempty WorldInvariant ↔
-    ∃ P : (Word → Word) → Prop, CompPairClosed P ∧ P univOut ∧ ¬ P satIndicator := by
-  refine ⟨fun ⟨I⟩ => ⟨I.P, I.toWorldClosed.compPairClosed, cobham_sub_invariant I cobham_univOut,
-    I.sat_fails⟩, fun ⟨P, hP, hU, hS⟩ => ?_⟩
-  exact not_pEqNP_iff_nonempty_worldInvariant.1 fun h =>
-    hS (hP.cobham_sub hU (pEqNP_iff_cobham_sat.1 h))
-
-/-! ### NG5. Stage collapse -/
-
-/-- `LrnStage k f`: `f` has a Cobham derivation with recursion nested at most `k` deep
-(composition and pairing do not count). -/
-inductive LrnStage : ℕ → (Word → Word) → Prop
-  | id (k : ℕ) : LrnStage k fun x => x
-  | nil (k : ℕ) : LrnStage k fun _ => []
-  | cons (k : ℕ) (b : Bool) : LrnStage k fun x => b :: x
-  | fst (k : ℕ) : LrnStage k pairFst
-  | snd (k : ℕ) : LrnStage k pairSnd
-  | smash (k : ℕ) : LrnStage k smash
-  | comp {k : ℕ} {f g : Word → Word} : LrnStage k f → LrnStage k g → LrnStage k fun x => f (g x)
-  | pair {k : ℕ} {f g : Word → Word} : LrnStage k f → LrnStage k g →
-      LrnStage k fun x => pairWords (f x) (g x)
-  | lrn {k : ℕ} {g h₀ h₁ b : Word → Word} : LrnStage k g → LrnStage k h₀ →
-      LrnStage k h₁ → LrnStage k b →
-      (∀ x y, (recNotation g h₀ h₁ y x).length ≤ (b (pairWords x y)).length) →
-      LrnStage (k + 1) fun w => recNotation g h₀ h₁ (pairSnd w) (pairFst w)
-
-theorem LrnStage.succ {k : ℕ} {f : Word → Word} (h : LrnStage k f) : LrnStage (k + 1) f := by
-  induction h with
-  | id => exact .id _
-  | nil => exact .nil _
-  | cons _ b => exact .cons _ b
-  | fst => exact .fst _
-  | snd => exact .snd _
-  | smash => exact .smash _
-  | comp _ _ hf hg => exact .comp hf hg
-  | pair _ _ hf hg => exact .pair hf hg
-  | lrn _ _ _ _ hb hg hh₀ hh₁ hk => exact .lrn hg hh₀ hh₁ hk hb
-
-theorem LrnStage.mono {k m : ℕ} {f : Word → Word} (h : LrnStage k f) (hkm : k ≤ m) :
-    LrnStage m f := by
-  induction hkm with
-  | refl => exact h
-  | step _ ih => exact ih.succ
-
-theorem LrnStage.cobham {k : ℕ} {f : Word → Word} (h : LrnStage k f) : Cobham f := by
-  induction h with
-  | id => exact .id
-  | nil => exact .nil
-  | cons _ b => exact .cons b
-  | fst => exact .fst
-  | snd => exact .snd
-  | smash => exact .smash
-  | comp _ _ hf hg => exact .comp hf hg
-  | pair _ _ hf hg => exact .pair hf hg
-  | lrn _ _ _ _ hb hg hh₀ hh₁ hk => exact .lrn hg hh₀ hh₁ hk hb
-
-theorem cobham_iff_exists_lrnStage {f : Word → Word} : Cobham f ↔ ∃ k, LrnStage k f := by
-  refine ⟨fun hf => ?_, fun ⟨_, h⟩ => h.cobham⟩
-  induction hf with
-  | id => exact ⟨0, .id 0⟩
-  | nil => exact ⟨0, .nil 0⟩
-  | cons b => exact ⟨0, .cons 0 b⟩
-  | fst => exact ⟨0, .fst 0⟩
-  | snd => exact ⟨0, .snd 0⟩
-  | smash => exact ⟨0, .smash 0⟩
-  | comp _ _ hf hg =>
-    obtain ⟨a, ha⟩ := hf
-    obtain ⟨b, hb⟩ := hg
-    exact ⟨max a b, .comp (ha.mono (le_max_left _ _)) (hb.mono (le_max_right _ _))⟩
-  | pair _ _ hf hg =>
-    obtain ⟨a, ha⟩ := hf
-    obtain ⟨b, hb⟩ := hg
-    exact ⟨max a b, .pair (ha.mono (le_max_left _ _)) (hb.mono (le_max_right _ _))⟩
-  | lrn _ _ _ _ hb hg hh₀ hh₁ hk =>
-    obtain ⟨a, ha⟩ := hg
-    obtain ⟨b, hb'⟩ := hh₀
-    obtain ⟨c, hc⟩ := hh₁
-    obtain ⟨d, hd⟩ := hk
-    let m := max (max a b) (max c d)
-    exact ⟨m + 1, .lrn (ha.mono (by omega)) (hb'.mono (by omega)) (hc.mono (by omega))
-      (hd.mono (by omega)) hb⟩
-
-theorem compPairClosed_lrnStage (k : ℕ) : CompPairClosed (LrnStage k) where
-  base_id := .id k
-  base_nil := .nil k
-  base_cons := .cons k
-  base_fst := .fst k
-  base_snd := .snd k
-  base_smash := .smash k
-  comp := .comp
-  pair := .pair
-
-/-- **NG5, stage collapse.** One recursion-nesting level `K` (that of `univOut`) contains the whole
-class.
-
-Kills: every recursion-stage lift "SAT is not at stage `k` ⇒ SAT is not at stage `k + 1`": above
-`K` it is trivially true, so its content sits at finitely many levels. -/
-theorem lrnStage_collapse : ∃ K, ∀ f : Word → Word, Cobham f → LrnStage K f := by
-  obtain ⟨K, hK⟩ := cobham_iff_exists_lrnStage.1 cobham_univOut
-  exact ⟨K, fun _ hf => (compPairClosed_lrnStage K).cobham_sub hK hf⟩
-
-/-- Above the collapse level, membership in a recursion stage is membership in Cobham's class. -/
-theorem exists_lrnStage_iff_cobham :
-    ∃ K, ∀ k, K ≤ k → ∀ f : Word → Word, LrnStage k f ↔ Cobham f := by
-  obtain ⟨K, hK⟩ := lrnStage_collapse
-  exact ⟨K, fun k hk f => ⟨LrnStage.cobham, fun hf => (hK f hf).mono hk⟩⟩
-
-/-- **The derivation-depth layers are finite.** `CobhamDepth k` counts every constructor, so it is
-an enumeration of Cobham's class by finite layers; for each fixed `k`, `¬ CobhamDepth k satIndicator`
-is a statement about finitely many functions, and all the content of a depth-lift argument is its
-uniformity in `k`. -/
-theorem cobhamDepth_finite (k : ℕ) : {f | CobhamDepth k f}.Finite := by
-  induction k with
-  | zero =>
-    refine (Set.toFinite ({fun x => x, fun _ => [], fun x => true :: x, fun x => false :: x,
-      pairFst, pairSnd, smash} : Set (Word → Word))).subset ?_
-    intro f hf
-    cases hf with
-    | id => simp
-    | nil => simp
-    | cons _ b => cases b <;> simp
-    | fst => simp
-    | snd => simp
-    | smash => simp
-  | succ k ih =>
-    set S := {f | CobhamDepth k f}
-    refine (((ih.union (ih.image2 (fun f g : Word → Word => fun x => f (g x)) ih)).union
-      (ih.image2 (fun f g : Word → Word => fun x => pairWords (f x) (g x)) ih)).union
-      ((ih.prod (ih.prod ih)).image fun p => lrnFun p.1 p.2.1 p.2.2)).subset ?_
-    intro f hf
-    cases hf with
-    | id => exact Or.inl (Or.inl (Or.inl (.id k)))
-    | nil => exact Or.inl (Or.inl (Or.inl (.nil k)))
-    | cons _ b => exact Or.inl (Or.inl (Or.inl (.cons k b)))
-    | fst => exact Or.inl (Or.inl (Or.inl (.fst k)))
-    | snd => exact Or.inl (Or.inl (Or.inl (.snd k)))
-    | smash => exact Or.inl (Or.inl (Or.inl (.smash k)))
-    | comp hf hg => exact Or.inl (Or.inl (Or.inr ⟨_, hf, _, hg, rfl⟩))
-    | pair hf hg => exact Or.inl (Or.inr ⟨_, hf, _, hg, rfl⟩)
-    | lrn hg h₀ h₁ _ _ => exact Or.inr ⟨(_, _, _), ⟨hg, h₀, h₁⟩, rfl⟩
-
-end
-
-end PNP.Machine.CobhamFP
-end
-
-/-! ## Source file `CobhamLean/Vendor/NaturalProofs/Defs.lean` (module `CobhamLean.Vendor.NaturalProofs.Defs`). -/
-
-/-
-SPDX-License-Identifier: CC0-1.0
-Dedicated to the public domain under CC0 1.0 Universal; see LICENSE.
-Copied from zzyzek/NaturalProof-Lean, commit 8c1df29730a2f34d3513b693a5bac5d33abe1520,
-file NaturalProofs/Defs.lean, released under CC0 1.0 Universal; see
-licenses/LICENSE-NaturalProof-Lean-CC0. Changes: import paths renamed from
-`NaturalProofs.*` to `CobhamLean.Vendor.NaturalProofs.*`.
--/
-
-
-section
-@[expose] public section
-
-/-!
-# Definitions of the statement
-
-Every definition that the statement of `NaturalProofs.natural_proofs_barrier` uses, in one
-module: Boolean circuits (`Wire` to `Circuit.eval`), natural and useful properties of Boolean
-functions (`Property` to `UsefulAgainstPPoly`), and pseudorandom generators (`GenInPPoly`,
-`HardnessAtLeast`). The other files prove things about them. The Palomar Challenge
-(`Challenge.lean`) is a verbatim copy of this module followed by the statement.
-
-The definitions follow A. A. Razborov and S. Rudich, *Natural proofs*, J. Comput. System Sci.
-55 (1997), 24–35, Sections 2 and 4.
--/
-
-namespace NaturalProofs
-
-/-! ### Boolean circuits -/
-
-/-- A wire of a circuit with inputs indexed by `α`: an input variable, a constant, or the output
-of gate number `i` (gates are numbered from `0` in the order they are listed). -/
-inductive Wire (α : Type) where
-  | input (a : α)
-  | const (b : Bool)
-  | gate (i : ℕ)
-
-/-- A gate with fan-in at most two over the basis `{¬, ∧, ∨}`. -/
-inductive Gate (α : Type) where
-  | not (w : Wire α)
-  | and (w₁ w₂ : Wire α)
-  | or (w₁ w₂ : Wire α)
-
-/-- The value of a wire, given the input `x` and the values `vals` of the gates computed so far.
-A wire that names a gate not yet computed reads `false`, so every list of gates is a circuit:
-such a wire behaves as the constant `false`. -/
-def Wire.eval {α : Type} (x : α → Bool) (vals : List Bool) : Wire α → Bool
-  | .input a => x a
-  | .const b => b
-  | .gate i => vals.getD i false
-
-/-- The value of a gate, given the input `x` and the values `vals` of the earlier gates. -/
-def Gate.eval {α : Type} (x : α → Bool) (vals : List Bool) : Gate α → Bool
-  | .not w => !(w.eval x vals)
-  | .and w₁ w₂ => w₁.eval x vals && w₂.eval x vals
-  | .or w₁ w₂ => w₁.eval x vals || w₂.eval x vals
-
-/-- The values of all gates of a list, computed in order: gate `i` sees the values of gates
-`0, …, i - 1`. -/
-def evalGates {α : Type} (x : α → Bool) (gs : List (Gate α)) : List Bool :=
-  gs.foldl (fun vals g => vals ++ [g.eval x vals]) []
-
-/-- A single-output Boolean circuit with inputs indexed by `α`: a list of gates and an output
-wire. -/
-structure Circuit (α : Type) where
-  gates : List (Gate α)
-  output : Wire α
-
-/-- The size of a circuit is its number of gates. -/
-def Circuit.size {α : Type} (C : Circuit α) : ℕ := C.gates.length
-
-/-- The Boolean function computed by a circuit. -/
-def Circuit.eval {α : Type} (C : Circuit α) (x : α → Bool) : Bool :=
-  C.output.eval x (evalGates x C.gates)
-
-/-! ### Natural properties -/
-
-/-- Boolean functions of `n` variables. A function is its own truth table: a circuit whose
-inputs are indexed by `Fin n → Bool` reads a truth table of `2 ^ n` bits. -/
-abbrev BoolFn (n : ℕ) := (Fin n → Bool) → Bool
-
-/-- A combinatorial property of Boolean functions: a set `C n` of functions for each `n`. -/
-abbrev Property := (n : ℕ) → Set (BoolFn n)
-
-/-- `P/poly`-constructivity: membership `f ∈ C n` is computed from the truth table of `f` by a
-circuit of size `2 ^ O(n)`, polynomial in the truth table length `2 ^ n`. -/
-def Constructive (C : Property) : Prop :=
-  ∃ c n₀ : ℕ, ∀ n ≥ n₀, ∃ D : Circuit (Fin n → Bool),
-    D.size ≤ 2 ^ (c * n) ∧ ∀ f : BoolFn n, D.eval f = true ↔ f ∈ C n
-
-open Classical in
-/-- Largeness: `C n` contains at least a `2 ^ (-O(n))` fraction of all `2 ^ (2 ^ n)` Boolean
-functions of `n` variables. -/
-def Large (C : Property) : Prop :=
-  ∃ c n₀ : ℕ, ∀ n ≥ n₀,
-    2 ^ (2 ^ n) ≤ (Finset.univ.filter (fun f : BoolFn n => f ∈ C n)).card * 2 ^ (c * n)
-
-/-- A `P/poly`-natural property: `C` contains a property `C'` that is constructive and large. -/
-def IsNatural (C : Property) : Prop :=
-  ∃ C' : Property, (∀ n, C' n ⊆ C n) ∧ Constructive C' ∧ Large C'
-
-/-- Usefulness against `P/poly`: functions in `C` have super-polynomial circuit size. For every
-`d`, for all large `n`, every circuit computing a function in `C n` has more than `n ^ d`
-gates. -/
-def UsefulAgainstPPoly (C : Property) : Prop :=
-  ∀ d : ℕ, ∃ N : ℕ, ∀ n ≥ N, ∀ f ∈ C n, ∀ D : Circuit (Fin n), D.eval = f → n ^ d < D.size
-
-/-! ### Pseudorandom generators -/
-
-/-- A generator `G k : {0,1}^k → {0,1}^(2k)` in `P/poly`: every output bit of `G k` is computed
-by a circuit of size polynomial in `k`. -/
-def GenInPPoly (G : (k : ℕ) → (Fin k → Bool) → Fin (2 * k) → Bool) : Prop :=
-  ∃ c : ℕ, ∀ k (j : Fin (2 * k)), ∃ D : Circuit (Fin k),
-    D.size ≤ k ^ c + c ∧ ∀ x, D.eval x = G k x j
-
-/-- The hardness of `G k` is at least `T`. The hardness is the least `S` such that some circuit
-`D` of size at most `S` distinguishes the output of `G k` on a uniformly random seed from a
-uniformly random string of `2k` bits with advantage at least `1 / S`. -/
-def HardnessAtLeast (G : (k : ℕ) → (Fin k → Bool) → Fin (2 * k) → Bool) (k : ℕ) (T : ℝ) :
-    Prop :=
-  ∀ (S : ℕ) (D : Circuit (Fin (2 * k))), 0 < S → D.size ≤ S →
-    (1 : ℝ) / S ≤
-      |((Finset.univ.filter (fun x : Fin k → Bool => D.eval (G k x) = true)).card : ℝ) / 2 ^ k -
-        ((Finset.univ.filter (fun y : Fin (2 * k) → Bool => D.eval y = true)).card : ℝ) /
-          2 ^ (2 * k)| →
-    T ≤ S
-
-end NaturalProofs
-end
-end
-
-/-! ## Source file `CobhamLean/Vendor/NaturalProofs/Circuits.lean` (module `CobhamLean.Vendor.NaturalProofs.Circuits`). -/
-
-/-
-SPDX-License-Identifier: CC0-1.0
-Dedicated to the public domain under CC0 1.0 Universal; see LICENSE.
-Copied from zzyzek/NaturalProof-Lean, commit 8c1df29730a2f34d3513b693a5bac5d33abe1520,
-file NaturalProofs/Circuits.lean, released under CC0 1.0 Universal; see
-licenses/LICENSE-NaturalProof-Lean-CC0. Changes: import paths renamed from
-`NaturalProofs.*` to `CobhamLean.Vendor.NaturalProofs.*`.
--/
-
-
-section
-@[expose] public section
-
-/-!
-# Circuit constructions
-
-Multi-output circuits (`MCircuit`) and the operations the proof uses to build circuits: placing
-one circuit after another (`extend`, `comp`), running circuits side by side (`par`), renaming
-inputs and outputs (`mapIn`, `mapOut`), and circuits without gates (`wires`). Each operation
-comes with its value and its size.
-
-All operations rest on one fact (`evalFrom_rw`): appending a renumbered copy of a gate list after
-gates whose values are `acc` computes `acc` followed by the values of the original list.
--/
-
-namespace NaturalProofs
-
-variable {α β γ δ : Type}
-
-/-- The gate values of `gs` computed after gates whose values are `acc`. -/
-def evalFrom (x : α → Bool) (acc : List Bool) (gs : List (Gate α)) : List Bool :=
-  gs.foldl (fun vals g => vals ++ [g.eval x vals]) acc
-
-theorem evalGates_eq (x : α → Bool) (gs : List (Gate α)) :
-    evalGates x gs = evalFrom x [] gs := rfl
-
-theorem evalFrom_append (x : α → Bool) (acc : List Bool) (gs₁ gs₂ : List (Gate α)) :
-    evalFrom x acc (gs₁ ++ gs₂) = evalFrom x (evalFrom x acc gs₁) gs₂ := by
-  simp [evalFrom, List.foldl_append]
-
-theorem length_evalFrom (x : α → Bool) (acc : List Bool) (gs : List (Gate α)) :
-    (evalFrom x acc gs).length = acc.length + gs.length := by
-  induction gs generalizing acc with
-  | nil => simp [evalFrom]
-  | cons g gs ih =>
-    simp only [evalFrom, List.foldl_cons] at ih ⊢
-    rw [ih]
-    simp
-    omega
-
-theorem length_evalGates (x : α → Bool) (gs : List (Gate α)) :
-    (evalGates x gs).length = gs.length := by
-  simp [evalGates_eq, length_evalFrom]
-
-/-! ### Renumbering wires -/
-
-/-- Renumber a wire: inputs become the wires `σ a`, gate `i` becomes gate `i + off`. -/
-def Wire.rw (off : ℕ) (σ : α → Wire β) : Wire α → Wire β
-  | .input a => σ a
-  | .const b => .const b
-  | .gate i => .gate (i + off)
-
-/-- Renumber the wires of a gate. -/
-def Gate.rw (off : ℕ) (σ : α → Wire β) : Gate α → Gate β
-  | .not w => .not (w.rw off σ)
-  | .and w₁ w₂ => .and (w₁.rw off σ) (w₂.rw off σ)
-  | .or w₁ w₂ => .or (w₁.rw off σ) (w₂.rw off σ)
-
-/-- A wire is local to the first `n` gates if it names none of the later gates. -/
-def Wire.Local (n : ℕ) : Wire β → Prop
-  | .gate j => j < n
-  | _ => True
-
-/-- Replace a wire that names a gate beyond the first `n` by the constant `false`, which is the
-value it reads after `n` gates. -/
-def Wire.san (n : ℕ) : Wire β → Wire β
-  | .gate j => if j < n then .gate j else .const false
-  | w => w
-
-theorem Wire.local_san (n : ℕ) (w : Wire β) : (w.san n).Local n := by
-  cases w with
-  | gate j => by_cases h : j < n <;> simp [Wire.san, Wire.Local, h]
-  | _ => simp [Wire.san, Wire.Local]
-
-theorem Wire.eval_san (x : β → Bool) (acc : List Bool) (w : Wire β) :
-    (w.san acc.length).eval x acc = w.eval x acc := by
-  cases w with
-  | gate j =>
-    by_cases h : j < acc.length
-    · simp [Wire.san, h]
-    · simp [Wire.san, h, Wire.eval]
-  | _ => simp [Wire.san]
-
-theorem Wire.eval_local (x : β → Bool) (acc W : List Bool) (w : Wire β)
-    (h : w.Local acc.length) : w.eval x (acc ++ W) = w.eval x acc := by
-  cases w with
-  | gate j =>
-    show (acc ++ W).getD j false = acc.getD j false
-    exact List.getD_append _ _ _ _ h
-  | _ => simp [Wire.eval]
-
-theorem Wire.eval_rw (x : β → Bool) (acc W : List Bool) (σ : α → Wire β)
-    (hσ : ∀ a, (σ a).Local acc.length) (w : Wire α) :
-    (w.rw acc.length σ).eval x (acc ++ W) = w.eval (fun a => (σ a).eval x acc) W := by
-  cases w with
-  | input a =>
-    simp only [Wire.rw]
-    exact Wire.eval_local _ _ _ _ (hσ a)
-  | const b => simp [Wire.rw, Wire.eval]
-  | gate i =>
-    simp only [Wire.rw, Wire.eval]
-    rw [List.getD_append_right _ _ _ _ (by omega)]
-    simp
-
-theorem Gate.eval_rw (x : β → Bool) (acc W : List Bool) (σ : α → Wire β)
-    (hσ : ∀ a, (σ a).Local acc.length) (g : Gate α) :
-    (g.rw acc.length σ).eval x (acc ++ W) = g.eval (fun a => (σ a).eval x acc) W := by
-  cases g <;> simp [Gate.rw, Gate.eval, Wire.eval_rw x acc W σ hσ]
-
-theorem evalFrom_rw (x : β → Bool) (acc W : List Bool) (σ : α → Wire β)
-    (hσ : ∀ a, (σ a).Local acc.length) (gs : List (Gate α)) :
-    evalFrom x (acc ++ W) (gs.map (Gate.rw acc.length σ)) =
-      acc ++ evalFrom (fun a => (σ a).eval x acc) W gs := by
-  induction gs generalizing W with
-  | nil => simp [evalFrom]
-  | cons g gs ih =>
-    simp only [List.map_cons, evalFrom, List.foldl_cons] at ih ⊢
-    rw [Gate.eval_rw x acc W σ hσ, List.append_assoc, ih]
-
-/-! ### Multi-output circuits -/
-
-/-- A Boolean circuit with inputs indexed by `α` and outputs indexed by `γ`. -/
-structure MCircuit (α γ : Type) where
-  gates : List (Gate α)
-  out : γ → Wire α
-
-namespace MCircuit
-
-/-- The number of gates. -/
-def size (C : MCircuit α γ) : ℕ := C.gates.length
-
-/-- The value of output `c` on input `x`. -/
-def eval (C : MCircuit α γ) (x : α → Bool) (c : γ) : Bool :=
-  (C.out c).eval x (evalGates x C.gates)
-
-/-- The single-output circuit of output `c`. -/
-def toCircuit (C : MCircuit α γ) (c : γ) : Circuit α := ⟨C.gates, C.out c⟩
-
-theorem toCircuit_eval (C : MCircuit α γ) (c : γ) (x : α → Bool) :
-    (C.toCircuit c).eval x = C.eval x c := rfl
-
-theorem toCircuit_size (C : MCircuit α γ) (c : γ) : (C.toCircuit c).size = C.size := rfl
-
-/-- A single-output circuit as a circuit with one output. -/
-def ofCircuit (C : Circuit α) : MCircuit α Unit := ⟨C.gates, fun _ => C.output⟩
-
-theorem ofCircuit_eval (C : Circuit α) (x : α → Bool) (u : Unit) :
-    (ofCircuit C).eval x u = C.eval x := rfl
-
-theorem ofCircuit_size (C : Circuit α) : (ofCircuit C).size = C.size := rfl
-
-/-- A circuit without gates whose outputs are the wires `w`: inputs and constants. -/
-def wires (w : γ → Wire α) : MCircuit α γ := ⟨[], w⟩
-
-theorem wires_eval (w : γ → Wire α) (x : α → Bool) (c : γ) :
-    (wires w).eval x c = (w c).eval x [] := rfl
-
-theorem wires_size (w : γ → Wire α) : (wires w).size = 0 := rfl
-
-/-- A circuit with the single gate `g`. -/
-def gate1 (g : Gate α) : MCircuit α Unit := ⟨[g], fun _ => .gate 0⟩
-
-theorem gate1_eval (g : Gate α) (x : α → Bool) (u : Unit) :
-    (gate1 g).eval x u = g.eval x [] := by
-  simp [gate1, eval, evalGates, Wire.eval]
-
-theorem gate1_size (g : Gate α) : (gate1 g).size = 1 := rfl
-
-/-- Rename the outputs: output `c'` of the new circuit is output `g c'` of `C`. -/
-def mapOut (g : δ → γ) (C : MCircuit α γ) : MCircuit α δ := ⟨C.gates, C.out ∘ g⟩
-
-theorem mapOut_eval (g : δ → γ) (C : MCircuit α γ) (x : α → Bool) (c : δ) :
-    (C.mapOut g).eval x c = C.eval x (g c) := rfl
-
-theorem mapOut_size (g : δ → γ) (C : MCircuit α γ) : (C.mapOut g).size = C.size := rfl
-
-/-- Rename the inputs: input `a` of `C` reads input `f a` of the new circuit. -/
-def mapIn (f : α → β) (C : MCircuit α γ) : MCircuit β γ :=
-  ⟨C.gates.map (Gate.rw 0 (fun a => .input (f a))), fun c => (C.out c).rw 0 (fun a => .input (f a))⟩
-
-theorem mapIn_eval (f : α → β) (C : MCircuit α γ) (x : β → Bool) (c : γ) :
-    (C.mapIn f).eval x c = C.eval (x ∘ f) c := by
-  have hσ : ∀ a, (Wire.input (f a) : Wire β).Local ([] : List Bool).length :=
-    fun _ => trivial
-  have h := evalFrom_rw x [] [] (fun a => .input (f a)) hσ C.gates
-  simp only [List.nil_append, List.length_nil] at h
-  simp only [eval, mapIn, evalGates_eq]
-  rw [h]
-  have := Wire.eval_rw x [] (evalFrom (fun a => (Wire.input (f a) : Wire β).eval x []) [] C.gates)
-    (fun a => .input (f a)) hσ (C.out c)
-  simp only [List.nil_append, List.length_nil] at this
-  rw [this]
-  rfl
-
-theorem mapIn_size (f : α → β) (C : MCircuit α γ) : (C.mapIn f).size = C.size := by
-  simp [mapIn, size]
-
-/-- The input renaming used by `extend`: `C` reads the inputs of `E` and the outputs of `E`. -/
-def extendσ (E : MCircuit β α) : β ⊕ α → Wire β :=
-  Sum.elim Wire.input (fun a => (E.out a).san E.gates.length)
-
-/-- Place `C` after `E`. The inputs of `C` are the inputs of `E` (`Sum.inl`) and the outputs of
-`E` (`Sum.inr`). The outputs are those of `E` (`Sum.inl`) and those of `C` (`Sum.inr`). -/
-def extend (E : MCircuit β α) (C : MCircuit (β ⊕ α) γ) : MCircuit β (α ⊕ γ) where
-  gates := E.gates ++ C.gates.map (Gate.rw E.gates.length (extendσ E))
-  out := Sum.elim (fun a => (E.out a).san E.gates.length)
-    (fun c => (C.out c).rw E.gates.length (extendσ E))
-
-theorem extend_size (E : MCircuit β α) (C : MCircuit (β ⊕ α) γ) :
-    (extend E C).size = E.size + C.size := by
-  simp [extend, size]
-
-theorem extend_eval (E : MCircuit β α) (C : MCircuit (β ⊕ α) γ) (x : β → Bool) :
-    (extend E C).eval x =
-      Sum.elim (E.eval x) (C.eval (Sum.elim x (E.eval x))) := by
-  set V := evalGates x E.gates with hV
-  have hlen : V.length = E.gates.length := length_evalGates x E.gates
-  have hσ : ∀ s, (extendσ E s).Local V.length := by
-    intro s
-    cases s with
-    | inl b => trivial
-    | inr a => rw [hlen]; exact Wire.local_san _ _
-  have hx : (fun s => (extendσ E s).eval x V) = Sum.elim x (E.eval x) := by
-    funext s
-    cases s with
-    | inl b => rfl
-    | inr a =>
-      simp only [extendσ, Sum.elim_inr]
-      rw [← hlen, Wire.eval_san]
-      rfl
-  have hgates : evalGates x (extend E C).gates = V ++ evalGates (Sum.elim x (E.eval x)) C.gates := by
-    have key := evalFrom_rw x V [] _ hσ C.gates
-    simp only [List.append_nil] at key
-    simp only [extend, evalGates_eq, evalFrom_append]
-    rw [← evalGates_eq, ← hV, ← hlen, key, hx]
-  funext s
-  cases s with
-  | inl a =>
-    simp only [eval, hgates, Sum.elim_inl]
-    simp only [extend, Sum.elim_inl]
-    rw [← hlen, Wire.eval_local _ _ _ _ (Wire.local_san _ _), Wire.eval_san]
-  | inr c =>
-    simp only [eval, hgates, Sum.elim_inr]
-    simp only [extend, Sum.elim_inr]
-    rw [← hlen, Wire.eval_rw x V _ _ hσ, hx]
-
-/-- Composition: `C` reads the outputs of `E`. -/
-def comp (C : MCircuit α γ) (E : MCircuit β α) : MCircuit β γ :=
-  (extend E (C.mapIn Sum.inr)).mapOut Sum.inr
-
-theorem comp_eval (C : MCircuit α γ) (E : MCircuit β α) (x : β → Bool) (c : γ) :
-    (C.comp E).eval x c = C.eval (E.eval x) c := by
-  simp only [comp, mapOut_eval, extend_eval, Sum.elim_inr, mapIn_eval]
-  rfl
-
-theorem comp_size (C : MCircuit α γ) (E : MCircuit β α) :
-    (C.comp E).size = E.size + C.size := by
-  simp [comp, mapOut_size, extend_size, mapIn_size]
-
-/-- Single-output circuits `E a`, one for each `a` in the list `l`, side by side. Output `a` is
-the output of `E a` (and `false` for `a` not in `l`). -/
-def par [DecidableEq α] (E : α → MCircuit β Unit) : List α → MCircuit β α
-  | [] => wires (fun _ => .const false)
-  | a :: l =>
-    (extend (E a) ((par E l).mapIn Sum.inl)).mapOut
-      (fun b => if b = a then Sum.inl () else Sum.inr b)
-
-theorem par_eval [DecidableEq α] (E : α → MCircuit β Unit) (l : List α) (x : β → Bool)
-    (b : α) (hb : b ∈ l) : (par E l).eval x b = (E b).eval x () := by
-  induction l with
-  | nil => simp at hb
-  | cons a l ih =>
-    simp only [par, mapOut_eval, extend_eval]
-    by_cases h : b = a
-    · subst h
-      simp
-    · simp only [h, ite_false, Sum.elim_inr, mapIn_eval]
-      exact ih (by simpa [h] using hb)
-
-theorem par_size_le [DecidableEq α] (E : α → MCircuit β Unit) (l : List α) (B : ℕ)
-    (hE : ∀ a, (E a).size ≤ B) : (par E l).size ≤ l.length * B := by
-  induction l with
-  | nil => simp [par, wires_size]
-  | cons a l ih =>
-    simp only [par, mapOut_size, extend_size, mapIn_size, List.length_cons]
-    have := hE a
-    nlinarith
-
-/-- `par` over all elements of a finite type. -/
-noncomputable def parAll [Fintype α] [DecidableEq α] (E : α → MCircuit β Unit) : MCircuit β α :=
-  par E (Finset.univ : Finset α).toList
-
-theorem parAll_eval [Fintype α] [DecidableEq α] (E : α → MCircuit β Unit) (x : β → Bool)
-    (b : α) : (parAll E).eval x b = (E b).eval x () :=
-  par_eval E _ x b (by simp)
-
-theorem parAll_size_le [Fintype α] [DecidableEq α] (E : α → MCircuit β Unit) (B : ℕ)
-    (hE : ∀ a, (E a).size ≤ B) : (parAll E).size ≤ Fintype.card α * B := by
-  have := par_size_le E (Finset.univ : Finset α).toList B hE
-  rw [Finset.length_toList, Finset.card_univ] at this
-  exact this
-
-end MCircuit
-
-end NaturalProofs
-end
-end
-
-/-! ## Source file `CobhamLean/Machine/Circuit/Form.lean` (module `CobhamLean.Machine.Circuit.Form`). -/
-
-section
-/-!
-# Formulas and iterated circuits in the natural-proofs circuit model
-
-Two combinators on top of the vendored multi-output circuits `NaturalProofs.MCircuit`:
-
-* `BForm`: Boolean formulas over `{¬, ∧, ∨}` with their compilation `BForm.toMC` into a
-  single-output circuit with exactly `BForm.size` gates (`toMC_eval`, `toMC_size`), finite
-  disjunctions and conjunctions (`bigOr`, `bigAnd`), and families of formulas side by side
-  (`formsMC`, through the vendored `MCircuit.parAll`);
-* `iterMC`: `n` copies of a circuit from `α` to `α` placed one after another, computing
-  the `n`-th iterate (`iterMC_eval`) with `n` times as many gates (`iterMC_size`).
--/
-
-namespace PNP.Machine.Circuit
-
-open NaturalProofs NaturalProofs.MCircuit
-
-variable {α β : Type}
-
-/-! ### Formulas -/
-
-/-- Boolean formulas with variables indexed by `α`. -/
-inductive BForm (α : Type) where
-  | var (a : α)
-  | const (b : Bool)
-  | not (φ : BForm α)
-  | and (φ ψ : BForm α)
-  | or (φ ψ : BForm α)
-
-namespace BForm
-
-/-- The value of a formula. -/
-def eval (x : α → Bool) : BForm α → Bool
-  | var a => x a
-  | const b => b
-  | not φ => !(φ.eval x)
-  | and φ ψ => φ.eval x && ψ.eval x
-  | or φ ψ => φ.eval x || ψ.eval x
-
-/-- The number of connectives. -/
-def size : BForm α → ℕ
-  | var _ => 0
-  | const _ => 0
-  | not φ => φ.size + 1
-  | and φ ψ => φ.size + ψ.size + 1
-  | or φ ψ => φ.size + ψ.size + 1
-
-/-- Two single-output circuits side by side. -/
-def pairMC (E F : MCircuit α Unit) : MCircuit α (Unit ⊕ Unit) := extend E (F.mapIn Sum.inl)
-
-theorem pairMC_eval (E F : MCircuit α Unit) (x : α → Bool) :
-    (pairMC E F).eval x = Sum.elim (E.eval x) (F.eval x) := by
-  rw [pairMC, extend_eval]
-  funext s
-  cases s <;> simp [mapIn_eval]
-
-theorem pairMC_size (E F : MCircuit α Unit) : (pairMC E F).size = E.size + F.size := by
-  simp [pairMC, extend_size, mapIn_size]
-
-/-- Compilation of a formula into a single-output circuit, one gate per connective. -/
-def toMC : BForm α → MCircuit α Unit
-  | var a => wires fun _ => .input a
-  | const b => wires fun _ => .const b
-  | not φ => (gate1 (.not (.input ()))).comp φ.toMC
-  | and φ ψ => (gate1 (.and (.input (.inl ())) (.input (.inr ())))).comp (pairMC φ.toMC ψ.toMC)
-  | or φ ψ => (gate1 (.or (.input (.inl ())) (.input (.inr ())))).comp (pairMC φ.toMC ψ.toMC)
-
-@[simp] theorem toMC_eval (φ : BForm α) (x : α → Bool) (u : Unit) :
-    φ.toMC.eval x u = φ.eval x := by
-  induction φ with
-  | var a => rfl
-  | const b => rfl
-  | not φ ih => simp [toMC, comp_eval, gate1_eval, Gate.eval, Wire.eval, ih, eval]
-  | and φ ψ ihφ ihψ =>
-    simp [toMC, comp_eval, gate1_eval, Gate.eval, Wire.eval, pairMC_eval, ihφ, ihψ, eval]
-  | or φ ψ ihφ ihψ =>
-    simp [toMC, comp_eval, gate1_eval, Gate.eval, Wire.eval, pairMC_eval, ihφ, ihψ, eval]
-
-@[simp] theorem toMC_size (φ : BForm α) : φ.toMC.size = φ.size := by
-  induction φ with
-  | var a => rfl
-  | const b => rfl
-  | not φ ih => simp [toMC, comp_size, gate1_size, ih, size]
-  | and φ ψ ihφ ihψ => simp [toMC, comp_size, gate1_size, pairMC_size, ihφ, ihψ, size]
-  | or φ ψ ihφ ihψ => simp [toMC, comp_size, gate1_size, pairMC_size, ihφ, ihψ, size]
-
-/-- The single-output circuit of a formula. -/
-def toCircuit (φ : BForm α) : Circuit α := φ.toMC.toCircuit ()
-
-@[simp] theorem toCircuit_eval (φ : BForm α) (x : α → Bool) : φ.toCircuit.eval x = φ.eval x :=
-  toMC_eval φ x ()
-
-@[simp] theorem toCircuit_size (φ : BForm α) : φ.toCircuit.size = φ.size := toMC_size φ
-
-/-- The disjunction of a list of formulas. -/
-def bigOr : List (BForm α) → BForm α
-  | [] => const false
-  | φ :: l => or φ (bigOr l)
-
-/-- The conjunction of a list of formulas. -/
-def bigAnd : List (BForm α) → BForm α
-  | [] => const true
-  | φ :: l => and φ (bigAnd l)
-
-@[simp] theorem eval_bigOr (x : α → Bool) (l : List (BForm α)) :
-    (bigOr l).eval x = l.any (eval x) := by
-  induction l with
-  | nil => rfl
-  | cons φ l ih => simp [bigOr, eval, ih]
-
-@[simp] theorem eval_bigAnd (x : α → Bool) (l : List (BForm α)) :
-    (bigAnd l).eval x = l.all (eval x) := by
-  induction l with
-  | nil => rfl
-  | cons φ l ih => simp [bigAnd, eval, ih]
-
-theorem size_bigOr_le (l : List (BForm α)) (B : ℕ) (h : ∀ φ ∈ l, φ.size ≤ B) :
-    (bigOr l).size ≤ l.length * (B + 1) := by
-  induction l with
-  | nil => simp [bigOr, size]
-  | cons φ l ih =>
-    have h1 := h φ List.mem_cons_self
-    have h2 := ih fun ψ hψ => h ψ (List.mem_cons_of_mem φ hψ)
-    simp only [bigOr, size, List.length_cons]
-    nlinarith
-
-theorem size_bigAnd_le (l : List (BForm α)) (B : ℕ) (h : ∀ φ ∈ l, φ.size ≤ B) :
-    (bigAnd l).size ≤ l.length * (B + 1) := by
-  induction l with
-  | nil => simp [bigAnd, size]
-  | cons φ l ih =>
-    have h1 := h φ List.mem_cons_self
-    have h2 := ih fun ψ hψ => h ψ (List.mem_cons_of_mem φ hψ)
-    simp only [bigAnd, size, List.length_cons]
-    nlinarith
-
-end BForm
-
-/-! ### Families of formulas -/
-
-/-- The formulas `φ b`, one per element `b` of a finite type, side by side. -/
-noncomputable def formsMC [Fintype β] [DecidableEq β] (φ : β → BForm α) : MCircuit α β :=
-  parAll fun b => (φ b).toMC
-
-@[simp] theorem formsMC_eval [Fintype β] [DecidableEq β] (φ : β → BForm α) (x : α → Bool)
-    (b : β) : (formsMC φ).eval x b = (φ b).eval x := by
-  simp [formsMC, parAll_eval]
-
-theorem formsMC_size_le [Fintype β] [DecidableEq β] (φ : β → BForm α) (B : ℕ)
-    (h : ∀ b, (φ b).size ≤ B) : (formsMC φ).size ≤ Fintype.card β * B :=
-  parAll_size_le _ B fun b => by simpa using h b
-
-/-! ### Iterated circuits -/
-
-/-- `n` copies of `C` one after another. -/
-def iterMC (C : MCircuit α α) : ℕ → MCircuit α α
-  | 0 => wires Wire.input
-  | n + 1 => (iterMC C n).comp C
-
-theorem iterMC_eval (C : MCircuit α α) (n : ℕ) (x : α → Bool) :
-    (iterMC C n).eval x = (C.eval)^[n] x := by
-  induction n generalizing x with
-  | zero => rfl
-  | succ n ih =>
-    funext a
-    simp only [iterMC, comp_eval, ih, Function.iterate_succ_apply]
-
-theorem iterMC_size (C : MCircuit α α) (n : ℕ) : (iterMC C n).size = n * C.size := by
-  induction n with
-  | zero => simp [iterMC, wires_size]
-  | succ n ih => simp only [iterMC, comp_size, ih]; ring
-
-end PNP.Machine.Circuit
-end
-
-/-! ## Source file `CobhamLean/Machine/Circuit/Tableau.lean` (module `CobhamLean.Machine.Circuit.Tableau`). -/
-
-section
-/-!
-# Polynomial-time machines have polynomial-size circuits
-
-For the vendored single-tape machines (`Complexity.Machine`), a polynomial-time map
-`f` (`Complexity.PolyTime f`) restricted to inputs of length `n` has, for each output position
-`j`, a circuit in the natural-proofs model (`NaturalProofs.Circuit (Fin n)`) with at most
-`n ^ c + c` gates computing the bit `(f x).getD j false` (`polyTime_in_ppoly`); the same holds
-for the output-length bits `j < |f x|` (`polyTime_length_in_ppoly`).
-
-The circuit is the tableau of the computation, built on the vendored Cook–Levin rows:
-
-* a row (`FiniteRows.encode`) is fed to circuits in one-hot form (`oneHot`);
-* each cell of the successor row is a decision tree over the row
-  (`FiniteRows.eval_transitionTree`, at most three queries), compiled to a formula
-  (`treeForm`, `treeForm_eval`, `treeForm_size_le`); all cells side by side form the step
-  circuit `stepMC`;
-* `T` step circuits one after another (`iterMC`) compute the windowed run
-  `boundedRun`, which agrees with the machine (`evolveWindow_start_equivalent`);
-* the input row (`initForm`) and the output bit (`outForm`, through `bits_getD`) are
-  formulas of size at most one gate per cell and two gates per output position.
--/
-
-namespace PNP.Machine.Circuit
-
-open NaturalProofs NaturalProofs.MCircuit Complexity Complexity.FiniteRows
-  Complexity.LocalConstraint
-
-/-! ### One-hot rows and decision trees -/
-
-/-- The one-hot bits of a valuation: bit `(s, v)` says that slot `s` has value `v`. -/
-def oneHot {m d : ℕ} (r : Fin m → Fin (d + 1)) : Fin m × Fin (d + 1) → Bool :=
-  fun p => decide (r p.1 = p.2)
-
-/-- The formula "the tree `t` evaluates to `u`" over one-hot inputs. -/
-def treeForm {m d : ℕ} : Tree m d → Fin (d + 1) → BForm (Fin m × Fin (d + 1))
-  | .value v, u => .const (decide (v = u))
-  | .query s br, u => BForm.bigOr ((List.finRange (d + 1)).map fun v =>
-      BForm.and (.var (s, v)) (treeForm (br v) u))
-
-theorem treeForm_eval {m d : ℕ} (r : Fin m → Fin (d + 1)) (t : Tree m d) (u : Fin (d + 1)) :
-    (treeForm t u).eval (oneHot r) = decide (t.eval r = u) := by
-  induction t with
-  | value v => rfl
-  | query s br ih =>
-    simp only [treeForm, BForm.eval_bigOr, Tree.eval]
-    rw [Bool.eq_iff_iff]
-    simp only [List.any_map, List.any_eq_true, List.mem_finRange, true_and, Function.comp,
-      BForm.eval, ih, oneHot, Bool.and_eq_true, decide_eq_true_eq]
-    constructor
-    · rintro ⟨v, rfl, h⟩
-      exact decide_eq_true h
-    · intro h
-      exact ⟨r s, rfl, of_decide_eq_true h⟩
-
-/-- The size bound of `treeForm` for trees with at most `q` queries on every branch. -/
-def treeBound (d : ℕ) : ℕ → ℕ
-  | 0 => 0
-  | q + 1 => (d + 1) * (treeBound d q + 2)
-
-theorem treeForm_size_le {m d : ℕ} : ∀ (q : ℕ) (t : Tree m d) (u : Fin (d + 1)),
-    QueriesAtMost q t → (treeForm t u).size ≤ treeBound d q
-  | _, .value v, u, _ => by simp [treeForm, BForm.size]
-  | 0, .query _ _, _, h => False.elim h
-  | q + 1, .query s br, u, h => by
-    have hb := BForm.size_bigOr_le ((List.finRange (d + 1)).map fun v =>
-      BForm.and (.var (s, v)) (treeForm (br v) u)) (treeBound d q + 1) (by
-        intro φ hφ
-        simp only [List.mem_map, List.mem_finRange, true_and] at hφ
-        obtain ⟨v, rfl⟩ := hφ
-        have := treeForm_size_le q (br v) u (h v)
-        simp only [BForm.size]
-        omega)
-    simp only [List.length_map, List.length_finRange] at hb
-    simp only [treeForm, treeBound]
-    exact hb
-
-/-! ### The step circuit -/
-
-variable (M : Machine)
-
-/-- The circuit of one tableau step: every cell of the successor row from its tree. -/
-noncomputable def stepMC (w : ℕ) (hw : 0 < w) :
-    MCircuit (Slot w × Value M) (Slot w × Value M) :=
-  formsMC fun p => treeForm (transitionTree M w hw p.1) p.2
-
-theorem stepMC_eval (w : ℕ) (hw : 0 < w) (s : Status M)
-    (hl : s.tape.left.length ≤ w) (hr : s.tape.right.length ≤ w) :
-    (stepMC M w hw).eval (oneHot (encode M w s)) = oneHot (encode M w (tickWindow M w s)) := by
-  funext p
-  simp only [stepMC, formsMC_eval, treeForm_eval]
-  rw [eval_transitionTree M w hw s p.1 hl hr]
-  rfl
-
-theorem stepMC_size_le (w : ℕ) (hw : 0 < w) :
-    (stepMC M w hw).size ≤ (2 * w + 1) * (M.states + 4) * treeBound (M.states + 3) 3 := by
-  have h := formsMC_size_le (fun p : Slot w × Value M => treeForm (transitionTree M w hw p.1) p.2)
-    (treeBound (M.states + 3) 3)
-    (fun p => treeForm_size_le 3 _ _ (transitionTree_queries M w hw p.1))
-  unfold stepMC
-  simpa [Fintype.card_prod, Fintype.card_fin] using h
-
-theorem evolveWindow_eq_iterate (w n : ℕ) (s : Status M) :
-    evolveWindow M w n s = (tickWindow M w)^[n] s := by
-  induction n generalizing s with
-  | zero => rfl
-  | succ n ih => exact ih (tickWindow M w s)
-
-theorem tickWindow_lengths (w : ℕ) (s : Status M) :
-    (tickWindow M w s).tape.left.length = w ∧ (tickWindow M w s).tape.right.length = w := by
-  simp [tickWindow]
-
-/-- `n` step circuits compute `n` rounds of the windowed run. -/
-theorem iterMC_stepMC_eval (w : ℕ) (hw : 0 < w) (n : ℕ) (s : Status M)
-    (hl : s.tape.left.length ≤ w) (hr : s.tape.right.length ≤ w) :
-    (iterMC (stepMC M w hw) n).eval (oneHot (encode M w s)) =
-      oneHot (encode M w (evolveWindow M w n s)) := by
-  rw [iterMC_eval, evolveWindow_eq_iterate]
-  induction n generalizing s with
-  | zero => rfl
-  | succ n ih =>
-    obtain ⟨h1, h2⟩ := tickWindow_lengths M w s
-    rw [Function.iterate_succ_apply, Function.iterate_succ_apply, stepMC_eval M w hw s hl hr,
-      ih _ h1.le h2.le]
-
-/-! ### The input row -/
-
-/-- The formula of input-row bit `p` on the input bits `x : Fin n → Bool`. -/
-def initForm (n w : ℕ) (p : Slot w × Value M) : BForm (Fin n) :=
-  match coordinate w p.1 with
-  | .state => .const (decide (controlValue M (.running M.start) = p.2))
-  | .left _ => .const (decide (symbolValue M .blank = p.2))
-  | .right i =>
-    if h : i.val < n then
-      (if symbolValue M (.bit true) = p.2 then .var ⟨i.val, h⟩
-        else if symbolValue M (.bit false) = p.2 then .not (.var ⟨i.val, h⟩)
-        else .const false)
-    else .const (decide (symbolValue M .blank = p.2))
-
-theorem initForm_size_le (n w : ℕ) (p : Slot w × Value M) : (initForm M n w p).size ≤ 1 := by
-  unfold initForm
-  split
-  · simp [BForm.size]
-  · simp [BForm.size]
-  · split
-    · split
-      · simp [BForm.size]
-      · split <;> simp [BForm.size]
-    · simp [BForm.size]
-
-theorem symbolValue_bit_ne (b : Bool) : symbolValue M (.bit b) ≠ symbolValue M (.bit !b) := by
-  intro h
-  have := symbolValue_injective M h
-  cases b <;> simp_all
-
-theorem initForm_eval (n w : ℕ) (x : Fin n → Bool) :
-    (fun p => (initForm M n w p).eval x) =
-      oneHot (encode M w ((Status.running (initial M (List.ofFn x))).window w)) := by
-  funext p
-  obtain ⟨sl, v⟩ := p
-  rw [encode_window]
-  simp only [oneHot, encode]
-  rcases slot_cases sl with rfl | ⟨i, rfl⟩ | ⟨i, rfl⟩
-  · have hc : coordinate w (stateSlot w) = .state := coordinate_slot (width := w) .state
-    simp [initForm, hc, encodeCell, FiniteRows.control, BForm.eval, initial]
-  · have hc : coordinate w (leftSlot w i) = .left i := coordinate_slot (width := w) (.left i)
-    simp [initForm, hc, encodeCell, BForm.eval, Status.tape, initial, Tape.ofInput]
-  · have hc : coordinate w (rightSlot w i) = .right i := coordinate_slot (width := w) (.right i)
-    simp only [initForm, hc, encodeCell, Status.tape, initial, Tape.ofInput]
-    by_cases hi : i.val < n
-    · have hg : ((List.ofFn x).map Symbol.bit).getD i.val .blank = .bit (x ⟨i.val, hi⟩) := by
-        simp [List.getD, hi]
-      simp only [hg, hi, ↓reduceDIte]
-      cases hx : x ⟨i.val, hi⟩
-      · have hne := symbolValue_bit_ne M false
-        by_cases h1 : symbolValue M (.bit true) = v
-        · subst h1; simp_all [BForm.eval]
-        · by_cases h2 : symbolValue M (.bit false) = v
-          · subst h2; simp_all [BForm.eval]
-          · simp_all [BForm.eval]
-      · by_cases h1 : symbolValue M (.bit true) = v
-        · subst h1; simp_all [BForm.eval]
-        · by_cases h2 : symbolValue M (.bit false) = v
-          · subst h2
-            have hne := symbolValue_bit_ne M false
-            simp_all [BForm.eval]
-          · simp_all [BForm.eval]
-    · have hg : ((List.ofFn x).map Symbol.bit).getD i.val .blank = .blank := by
-        simp [List.getD, hi]
-      simp only [hg, hi, ↓reduceDIte]
-      simp [BForm.eval]
-
-/-! ### The output bits -/
-
-/-- Whether a symbol is a bit. -/
-def isBitSym : Symbol → Bool
-  | .bit _ => true
-  | _ => false
-
-theorem bits_getD (xs : List Symbol) (j : ℕ) :
-    (Tape.bits xs).getD j false =
-      ((List.range j).all (fun i => isBitSym (xs.getD i .blank)) &&
-        decide (xs.getD j .blank = .bit true)) := by
-  induction xs generalizing j with
-  | nil => simp [Tape.bits]
-  | cons a xs ih =>
-    cases a with
-    | blank => cases j <;> simp [Tape.bits, List.range_succ_eq_map, isBitSym]
-    | sep => cases j <;> simp [Tape.bits, List.range_succ_eq_map, isBitSym]
-    | bit b =>
-      cases j with
-      | zero => cases b <;> simp [Tape.bits]
-      | succ j =>
-        simp only [Tape.bits, List.getD_cons_succ, ih, List.range_succ_eq_map, List.all_cons,
-          List.all_map, Function.comp_def, List.getD_cons_zero, isBitSym, Bool.true_and,
-          List.getD_cons_succ]
-
-theorem bits_length_lt_iff (xs : List Symbol) (j : ℕ) :
-    j < (Tape.bits xs).length ↔
-      ((List.range (j + 1)).all (fun i => isBitSym (xs.getD i .blank))) = true := by
-  induction xs generalizing j with
-  | nil => simp [Tape.bits, List.range_succ_eq_map, isBitSym]
-  | cons a xs ih =>
-    cases a with
-    | blank => simp [Tape.bits, List.range_succ_eq_map, isBitSym]
-    | sep => simp [Tape.bits, List.range_succ_eq_map, isBitSym]
-    | bit b =>
-      cases j with
-      | zero => simp [Tape.bits, List.range_succ_eq_map, isBitSym]
-      | succ j =>
-        rw [List.range_succ_eq_map]
-        simp only [Tape.bits, List.length_cons, List.all_cons, List.all_map, Function.comp_def,
-          List.getD_cons_zero, List.getD_cons_succ]
-        rw [show isBitSym (.bit b) = true from rfl, Bool.true_and, ← ih j]
-        omega
-
-/-- The one-hot test "right cell `i` holds a bit". -/
-def isBitForm (w : ℕ) (i : Fin w) : BForm (Slot w × Value M) :=
-  .or (.var (rightSlot w i, symbolValue M (.bit false)))
-    (.var (rightSlot w i, symbolValue M (.bit true)))
-
-theorem isBitForm_eval (w : ℕ) (s : Status M) (i : Fin w) :
-    (isBitForm M w i).eval (oneHot (encode M w s)) = isBitSym (s.tape.right.getD i.val .blank) := by
-  simp only [isBitForm, BForm.eval, oneHot, encode_right]
-  cases h : s.tape.right.getD i.val .blank with
-  | blank => simp [symbolValue, isBitSym]
-  | sep => simp [symbolValue, isBitSym]
-  | bit b => cases b <;> simp [symbolValue, isBitSym]
-
-/-- The formula of output bit `j` on the final row. -/
-def outForm (w j : ℕ) : BForm (Slot w × Value M) :=
-  if h : j < w then
-    .and (BForm.bigAnd ((List.finRange j).map fun i => isBitForm M w ⟨i.val, by omega⟩))
-      (.var (rightSlot w ⟨j, h⟩, symbolValue M (.bit true)))
-  else .const false
-
-/-- The formula of output-length bit `j` (`j < |output|`) on the final row. -/
-def lenForm (w j : ℕ) : BForm (Slot w × Value M) :=
-  if h : j < w then
-    BForm.bigAnd ((List.finRange (j + 1)).map fun i => isBitForm M w ⟨i.val, by omega⟩)
-  else .const false
-
-theorem outForm_size_le (w j : ℕ) : (outForm M w j).size ≤ 2 * w + 1 := by
-  unfold outForm
-  split
-  · rename_i h
-    have hb := BForm.size_bigAnd_le ((List.finRange j).map fun i => isBitForm M w ⟨i.val, by omega⟩)
-      1 (by
-        intro φ hφ
-        simp only [List.mem_map, List.mem_finRange, true_and] at hφ
-        obtain ⟨i, rfl⟩ := hφ
-        simp [isBitForm, BForm.size])
-    simp only [List.length_map, List.length_finRange] at hb
-    simp only [BForm.size]
-    omega
-  · simp [BForm.size]
-
-theorem lenForm_size_le (w j : ℕ) : (lenForm M w j).size ≤ 2 * w + 1 := by
-  unfold lenForm
-  split
-  · rename_i h
-    have hb := BForm.size_bigAnd_le
-      ((List.finRange (j + 1)).map fun i => isBitForm M w ⟨i.val, by omega⟩) 1 (by
-        intro φ hφ
-        simp only [List.mem_map, List.mem_finRange, true_and] at hφ
-        obtain ⟨i, rfl⟩ := hφ
-        simp [isBitForm, BForm.size])
-    simp only [List.length_map, List.length_finRange] at hb
-    omega
-  · simp [BForm.size]
-
-theorem all_finRange_eq_all_range (j w : ℕ) (hj : j ≤ w) (p : ℕ → Bool) :
-    ((List.finRange j).map fun i : Fin j => (⟨i.val, by omega⟩ : Fin w)).all (fun i => p i.val) =
-      (List.range j).all p := by
-  rw [List.all_map]
-  apply Bool.eq_iff_iff.mpr
-  simp [List.all_eq_true, List.mem_range]
-  constructor
-  · intro h i hi
-    exact h ⟨i, hi⟩
-  · intro h i
-    exact h i.val i.isLt
-
-theorem outForm_eval (w j : ℕ) (s : Status M) (hr : s.tape.right.length = w) :
-    (outForm M w j).eval (oneHot (encode M w s)) = (s.tape.output).getD j false := by
-  unfold outForm
-  split
-  · rename_i h
-    simp only [BForm.eval, BForm.eval_bigAnd, Tape.output, bits_getD]
-    congr 1
-    · have := all_finRange_eq_all_range j w h.le (fun i => isBitSym (s.tape.right.getD i .blank))
-      rw [List.all_map] at this ⊢
-      rw [← this]
-      simp only [Function.comp_def, isBitForm_eval]
-    · simp only [oneHot, encode_right]
-      rw [Bool.eq_iff_iff]
-      simp only [decide_eq_true_eq]
-      exact ⟨fun h => symbolValue_injective M h, fun h => by rw [h]⟩
-  · rename_i h
-    have hl := Tape.bits_length_le s.tape.right
-    simp only [BForm.eval, Tape.output]
-    rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none (by omega)]
-    rfl
-
-theorem lenForm_eval (w j : ℕ) (s : Status M) (hr : s.tape.right.length = w) :
-    (lenForm M w j).eval (oneHot (encode M w s)) = decide (j < (s.tape.output).length) := by
-  unfold lenForm
-  split
-  · rename_i h
-    rw [Bool.eq_iff_iff, decide_eq_true_eq, Tape.output, bits_length_lt_iff]
-    simp only [BForm.eval_bigAnd]
-    have := all_finRange_eq_all_range (j + 1) w h (fun i => isBitSym (s.tape.right.getD i .blank))
-    rw [List.all_map] at this
-    rw [← this]
-    simp only [List.all_map, Function.comp_def, isBitForm_eval]
-  · rename_i h
-    have hl := Tape.bits_length_le s.tape.right
-    have hn : ¬ j < (s.tape.output).length := by simp only [Tape.output]; omega
-    simp only [BForm.eval]
-    exact (decide_eq_false hn).symm
-
-end PNP.Machine.Circuit
 end
 
 end

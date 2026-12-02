@@ -6,12 +6,12 @@ Authors: Attia Ahmed
 
 module
 
-public import CobhamLean.Library.Part02
+public import CobhamLean.Core.Part02
 
 /-!
-# Generated library, part 3 of 6
+# Generated library, core part 3 of 4
 
-Source files CobhamLean/Vendor/Complexity/StackThreeSATReduction.lean to CobhamLean/Machine/SubsetSumXor.lean of the generated library (see `CobhamLean.Library` for the bundle notes, licences and the full list), in dependency order; this part imports the previous one, so every source file sees all earlier ones.
+Source files CobhamLean/Vendor/Complexity/StackThreeSATReduction.lean to CobhamLean/Machine/CobhamPNP.lean of the core of the generated library (see `CobhamLean.Core` for the core and `CobhamLean.Library` for the bundle notes, licences and the full list), in dependency order; this part imports the previous one, so every source file sees all earlier ones.
 -/
 
 @[expose] public section
@@ -6750,1090 +6750,406 @@ theorem cobham_iff_polyTime {f : Word → Word} : Cobham f ↔ PolyTime f :=
 end PNP.Machine.CobhamFP
 end
 
-/-! ## Source file `CobhamLean/Machine/OneWay.lean` (module `CobhamLean.Machine.OneWay`). -/
+/-! ## Source file `CobhamLean/Machine/XorF.lean` (module `CobhamLean.Machine.XorF`), core extract: `PNP.Machine.XorF.cite`, `PNP.Machine.XorF.cite_pos`, `PNP.Machine.XorF.cite_neg`, `PNP.Machine.XorF.polyTime_cite`. The rest of the file is in `CobhamLean.Library`. Its `open` command omits `PNP.Machine.SSX`, `PNP.Machine.SSX.Xor`, `PNP.Machine.BinAdd` of the source file (namespaces that the core does not contain). -/
 
 section
-/-!
-# Worst-case one-way functions and `P ≠ NP` in the single-tape machine model
 
-This file restates `PNP.OneWay.not_pEqNP_iff_exists_worstCaseOneWay`
-for the machine model of PALOMAR-2026-10-02-000013 (copied under `CobhamLean/Vendor/`):
-`PolyTime`, `InP`, `InNP` are that library's notions, `PEqNP` is `PNP.Machine.PEqNP`
-(`InP = InNP`).
+namespace PNP.Machine.XorF
 
-Compared with the Turing-machine version of this statement:
+open Complexity PNP.Machine PNP.Machine.Pairing PNP.Machine.Arith
 
-* `PSubsetNP` is no longer a hypothesis: it is `PNP.Machine.inNP_of_inP` (proved).
-* `WitnessFnMachines` (a statement about **every** polynomial-time verifier) is replaced by
-  `SatWitnessMachines`, a statement about **one** verifier of SAT: by Cook–Levin
-  (`Complexity.sat_np_complete` and `PNP.Machine.inP_sat_iff_pEqNP`), `P ≠ NP` already puts
-  SAT outside P, so the witness function of a SAT verifier suffices.
-* `PreLangMachines` keeps its content (`preLang f p ∈ NP` and search-to-decision for
-  every polynomial-time `f` with honesty bound `p`), stated with the library's `InNP`/`InP`.
+/-- A classical conditional on words. -/
+noncomputable def cite (P : Prop) (a b : Word) : Word :=
+  @ite _ P (Classical.propDecidable _) a b
 
-No one-way function is claimed to exist, and neither `P = NP` nor `P ≠ NP` is asserted.
--/
+theorem cite_pos {P : Prop} (h : P) (a b : Word) : cite P a b = a := by
+  unfold cite; split <;> simp_all
 
-namespace PNP.Machine.OneWay
+theorem cite_neg {P : Prop} (h : ¬ P) (a b : Word) : cite P a b = b := by
+  unfold cite; split <;> simp_all
+
+theorem polyTime_cite {L : Language} {f g : Word → Word} (hL : InP L) (hf : PolyTime f)
+    (hg : PolyTime g) : PolyTime (fun x => cite (L x) (f x) (g x)) :=
+  polyTime_ite hL hf hg
+
+end PNP.Machine.XorF
+end
+
+/-! ## Source file `CobhamLean/Machine/PreLang.lean` (module `CobhamLean.Machine.PreLang`), core extract: `PNP.Machine.PreLang.polynomialBound_eval`, `PNP.Machine.PreLang.polyTime_unaryPoly`. The rest of the file is in `CobhamLean.Library`. Its `open` command omits `PNP.Machine.OneWay` of the source file (namespaces that the core does not contain). -/
+
+section
+
+namespace PNP.Machine.PreLang
+
+open Complexity PNP.Machine PNP.Machine.Pairing PNP.Machine.Arith Polynomial
+
+/-! ### Polynomials -/
+
+theorem polynomialBound_eval (p : Polynomial ℕ) : PolynomialBound (fun n => p.eval n) := by
+  induction p using Polynomial.induction_on with
+  | C a => simpa using PolynomialBound.constant a
+  | add p q hp hq => simpa using hp.add hq
+  | monomial n a h =>
+    have := h.mul PolynomialBound.identity
+    simpa [pow_succ, mul_assoc] using this
+
+/-- **Unary evaluation of a polynomial**: `y ↦ 1^{p(|y|)}`. -/
+theorem polyTime_unaryPoly (p : Polynomial ℕ) :
+    PolyTime (fun y : Word => List.replicate (p.eval y.length) true) := by
+  induction p using Polynomial.induction_on with
+  | C a => simpa using polyTime_const (List.replicate a true)
+  | add p q hp hq =>
+    refine polyTime_congr (fun y => ?_) (PolyTime.append hp hq)
+    simp only [eval_add]
+    rw [List.replicate_add]
+  | monomial n a h =>
+    have := polyTime_comp polyTime_unaryMul (polyTime_pair h polyTime_id)
+    simpa [pow_succ, mul_assoc] using this
+
+end PNP.Machine.PreLang
+end
+
+/-! ## Source file `CobhamLean/Machine/SSRedParse.lean` (module `CobhamLean.Machine.SSRedParse`), core extract: `PNP.Machine.SSR.rdN`, `PNP.Machine.SSR.rdN_writeNat`, `PNP.Machine.SSR.rdLit`, `PNP.Machine.SSR.rdLit_encode`, `PNP.Machine.SSR.rdLits`, `PNP.Machine.SSR.rdLits_encode`, `PNP.Machine.SSR.length_rdLits`, `PNP.Machine.SSR.rdClause`, `PNP.Machine.SSR.rdClause_encode`, `PNP.Machine.SSR.rdClauses`, `PNP.Machine.SSR.rdClauses_encode`, `PNP.Machine.SSR.three_rdClauses`, `PNP.Machine.SSR.length_rdClauses`, `PNP.Machine.SSR.parse`, `PNP.Machine.SSR.parse_encode`, `PNP.Machine.SSR.three_parse`, `PNP.Machine.SSR.length_parse`, `PNP.Machine.SSR.valid_iff`, `PNP.Machine.SSR.length_writeNat`. The rest of the file is in `CobhamLean.Library`. Its `open` command omits `PNP.Machine.SSX` of the source file (namespaces that the core does not contain). -/
+
+section
+
+namespace PNP.Machine.SSR
 
 open Complexity PNP.Machine
 
-/-- `f` is honest: `|x| ≤ p(|f x|)` for a polynomial `p`. -/
-def Honest (f : Word → Word) : Prop :=
-  ∃ p : Polynomial ℕ, ∀ x, x.length ≤ p.eval (f x).length
+/-- Read a unary number: the leading ones, then skip one bit. -/
+def rdN (r : Word) : ℕ × Word := ((r.takeWhile id).length, (r.dropWhile id).drop 1)
 
-/-- `g` inverts `f` on its range. -/
-def InvertsOnRange (f g : Word → Word) : Prop :=
-  ∀ y ∈ Set.range f, f (g y) = y
+theorem rdN_writeNat (n : ℕ) (rest : Word) : rdN (SAT.writeNat n ++ rest) = (n, rest) := by
+  induction n with
+  | zero => simp [rdN, SAT.writeNat]
+  | succ n ih =>
+    simp only [rdN, SAT.writeNat, List.cons_append, List.takeWhile_cons, id,
+      List.dropWhile_cons, if_true, List.length_cons, Prod.mk.injEq] at ih ⊢
+    exact ⟨by rw [ih.1], ih.2⟩
 
-/-- **Worst-case one-way function** (machine model: `Complexity.PolyTime`). A definition only. -/
-def WorstCaseOneWay (f : Word → Word) : Prop :=
-  PolyTime f ∧ Honest f ∧ ¬ ∃ g, PolyTime g ∧ InvertsOnRange f g
+/-- Read a literal: a sign bit, then a unary index. -/
+def rdLit (r : Word) : SAT.Literal × Word := (⟨(rdN r.tail).1, r.headD false⟩, (rdN r.tail).2)
 
-theorem not_worstCaseOneWay_id : ¬ WorstCaseOneWay id :=
-  fun h => h.2.2 ⟨id, polyTime_id, fun _ _ => rfl⟩
+theorem rdLit_encode (l : SAT.Literal) (rest : Word) :
+    rdLit (SAT.encodeLiteral l ++ rest) = (l, rest) := by
+  simp [rdLit, SAT.encodeLiteral, rdN_writeNat]
 
-/-! ### The prefix-preimage language  -/
+/-- Read `k` literals. -/
+def rdLits : ℕ → Word → SAT.Clause × Word
+  | 0, r => ([], r)
+  | k + 1, r => ((rdLit r).1 :: (rdLits k (rdLit r).2).1, (rdLits k (rdLit r).2).2)
 
-/-- Self-delimiting pair code: each bit `b` of `y` becomes `true, b`, then `false`, then `w`. -/
-def pairCode (y w : Word) : Word :=
-  y.flatMap (fun b => [true, b]) ++ false :: w
+theorem rdLits_encode (c : SAT.Clause) (rest : Word) :
+    rdLits c.length (SAT.writeValues SAT.encodeLiteral c ++ rest) = (c, rest) := by
+  induction c with
+  | nil => rfl
+  | cons l c ih => simp [rdLits, SAT.writeValues, rdLit_encode, ih]
 
-theorem pairCode_injective {y w y' w' : Word} (h : pairCode y w = pairCode y' w') :
-    y = y' ∧ w = w' := by
-  induction y generalizing y' with
-  | nil =>
-    cases y' with
-    | nil => simpa [pairCode] using h
-    | cons b y' => simp [pairCode] at h
-  | cons b y ih =>
-    cases y' with
-    | nil => simp [pairCode] at h
-    | cons b' y' =>
-      simp only [pairCode, List.flatMap_cons, List.cons_append, List.nil_append,
-        List.cons.injEq, true_and] at h
-      obtain ⟨rfl, h⟩ := h
-      have := ih h
-      exact ⟨by rw [this.1], this.2⟩
+theorem length_rdLits : ∀ (k : ℕ) (r : Word), (rdLits k r).1.length = k
+  | 0, _ => rfl
+  | k + 1, r => by simp [rdLits, length_rdLits k]
 
-theorem length_pairCode (y w : Word) :
-    (pairCode y w).length = 2 * y.length + 1 + w.length := by
-  induction y with
-  | nil => simp [pairCode]; omega
-  | cons b y ih =>
-    simp only [pairCode, List.flatMap_cons, List.cons_append, List.nil_append,
-      List.length_cons, List.length_append] at ih ⊢
-    omega
+/-- Read a clause, keeping at most three literals. -/
+def rdClause (r : Word) : SAT.Clause × Word := rdLits (min (rdN r).1 3) (rdN r).2
 
-/-- Prefix-preimage language of `f` with length bound `p`. -/
-def preLang (f : Word → Word) (p : Polynomial ℕ) : Language :=
-  fun s => ∃ y w, s = pairCode y w ∧ ∃ x, w <+: x ∧ x.length ≤ p.eval y.length ∧ f x = y
+theorem rdClause_encode {c : SAT.Clause} (hc : c.length ≤ 3) (rest : Word) :
+    rdClause (SAT.encodeClause c ++ rest) = (c, rest) := by
+  simp only [rdClause, SAT.encodeClause, SAT.writeList, List.append_assoc, rdN_writeNat,
+    Nat.min_eq_left hc, rdLits_encode]
 
-/-- **Named hypothesis (machine constructions for the prefix-preimage language).** For every
-polynomial-time `f` and honesty bound `p`: `preLang f p ∈ NP` (decode the pair, run `f`,
-compare, check the length), and a polynomial-time decider for `preLang f p` yields a
-polynomial-time inverter (bit-by-bit prefix extension, at most `p(|y|)` rounds). Expected to
-hold; the machines are not built. -/
-def PreLangMachines : Prop :=
-  ∀ (f : Word → Word) (p : Polynomial ℕ), PolyTime f →
-    (∀ x, x.length ≤ p.eval (f x).length) →
-      InNP (preLang f p) ∧ (InP (preLang f p) → ∃ g, PolyTime g ∧ InvertsOnRange f g)
+/-- Read `k` clauses. -/
+def rdClauses : ℕ → Word → SAT.CNF × Word
+  | 0, r => ([], r)
+  | k + 1, r => ((rdClause r).1 :: (rdClauses k (rdClause r).2).1,
+      (rdClauses k (rdClause r).2).2)
 
-/-- **(a) Worst-case one-way function ⇒ P ≠ NP**, conditional on `PreLangMachines`. -/
-theorem not_pEqNP_of_worstCaseOneWay (hM : PreLangMachines) {f : Word → Word}
-    (hf : WorstCaseOneWay f) : ¬ PEqNP := by
-  intro h
-  obtain ⟨p, hp⟩ := hf.2.1
-  obtain ⟨hNP, hS⟩ := hM f p hf.1 hp
-  exact hf.2.2 (hS ((pEqNP_iff.1 h) _ hNP))
+theorem rdClauses_encode {φ : SAT.CNF} (h : SAT.IsThreeCNF φ) (rest : Word) :
+    rdClauses φ.length (SAT.writeValues SAT.encodeClause φ ++ rest) = (φ, rest) := by
+  induction φ with
+  | nil => rfl
+  | cons c φ ih =>
+    have hc : c.length ≤ 3 := h c List.mem_cons_self
+    have hφ : SAT.IsThreeCNF φ := fun d hd => h d (List.mem_cons_of_mem _ hd)
+    simp [rdClauses, SAT.writeValues, rdClause_encode hc, ih hφ]
 
-/-! ### The witness function of a SAT verifier -/
+theorem three_rdClauses : ∀ (k : ℕ) (r : Word), SAT.IsThreeCNF (rdClauses k r).1
+  | 0, _ => by simp [rdClauses, SAT.IsThreeCNF]
+  | k + 1, r => by
+    intro c hc
+    simp only [rdClauses, List.mem_cons] at hc
+    rcases hc with rfl | hc
+    · simp [rdClause, length_rdLits]
+    · exact three_rdClauses k _ c hc
 
-/-- The witness function of a verifier `(M, c, k)`: on `pairCode x w` with
-`|w| ≤ c (|x| + 1)^k` and `M` accepting `pairWords x w` it outputs `true :: x`; on every
-other word `s` it outputs `false :: s`. -/
-noncomputable def witnessFn (M : Machine) (c k : Nat) (s : Word) : Word :=
-  @dite _ (∃ x w, s = pairCode x w ∧ w.length ≤ powerBound c k x.length ∧
-      Accepts M (pairWords x w))
-    (Classical.propDecidable _) (fun h => true :: h.choose) (fun _ => false :: s)
+theorem length_rdClauses : ∀ (k : ℕ) (r : Word), (rdClauses k r).1.length = k
+  | 0, _ => rfl
+  | k + 1, r => by simp [rdClauses, length_rdClauses k]
 
-theorem witnessFn_eq_true_cons {M : Machine} {c k : Nat} {s x : Word}
-    (h : witnessFn M c k s = true :: x) :
-    ∃ w, s = pairCode x w ∧ w.length ≤ powerBound c k x.length ∧ Accepts M (pairWords x w) := by
-  unfold witnessFn at h
-  split_ifs at h with hs
-  · obtain ⟨w, hw⟩ := hs.choose_spec
-    simp only [List.cons.injEq, true_and] at h
-    exact ⟨w, h ▸ hw⟩
-  · simp at h
+/-- **The total parser.** -/
+def parse (w : Word) : SAT.CNF := (rdClauses (rdN w).1 (rdN w).2).1
 
-theorem witnessFn_pairCode {M : Machine} {c k : Nat} {x w : Word}
-    (hw : w.length ≤ powerBound c k x.length) (hA : Accepts M (pairWords x w)) :
-    witnessFn M c k (pairCode x w) = true :: x := by
-  have hs : ∃ x' w', pairCode x w = pairCode x' w' ∧ w'.length ≤ powerBound c k x'.length ∧
-      Accepts M (pairWords x' w') := ⟨x, w, rfl, hw, hA⟩
-  unfold witnessFn
-  rw [dite_eq_left_of_eq_true (eq_true hs)]
-  obtain ⟨w', hw', -⟩ := hs.choose_spec
-  exact congrArg (true :: ·) (pairCode_injective hw').1.symm
+theorem parse_encode {φ : SAT.CNF} (h : SAT.IsThreeCNF φ) : parse (SAT.encode φ) = φ := by
+  have := rdClauses_encode h []
+  simp only [List.append_nil] at this
+  simp [parse, SAT.encode, SAT.writeList, rdN_writeNat, this]
 
-theorem powerBound_eq_eval (c k n : Nat) :
-    powerBound c k n = (Polynomial.C c * (Polynomial.X + 1) ^ k : Polynomial ℕ).eval n := by
-  simp [powerBound, Nat.pow_eq]
+theorem three_parse (w : Word) : SAT.IsThreeCNF (parse w) := three_rdClauses _ _
 
-/-- The witness function is honest. -/
-theorem honest_witnessFn (M : Machine) (c k : Nat) : Honest (witnessFn M c k) := by
-  refine ⟨2 * Polynomial.X + 2 + Polynomial.C c * (Polynomial.X + 1) ^ k, fun s => ?_⟩
-  have hmono : ∀ m n : ℕ, m ≤ n → c * (m + 1) ^ k ≤ c * (n + 1) ^ k := fun m n h =>
-    Nat.mul_le_mul_left c (Nat.pow_le_pow_left (by omega) k)
-  by_cases hs : ∃ x w, s = pairCode x w ∧ w.length ≤ powerBound c k x.length ∧
-      Accepts M (pairWords x w)
-  · obtain ⟨x, w, rfl, hw, hA⟩ := hs
-    rw [witnessFn_pairCode hw hA, length_pairCode]
-    have := hmono x.length (x.length + 1) (by omega)
-    simp only [powerBound, Nat.pow_eq] at hw
-    simp only [List.length_cons, Polynomial.eval_add, Polynomial.eval_mul, Polynomial.eval_X,
-      Polynomial.eval_ofNat, Polynomial.eval_C, Polynomial.eval_pow, Polynomial.eval_one]
-    omega
-  · have hf : witnessFn M c k s = false :: s := by
-      unfold witnessFn
-      split_ifs
-      rfl
-    rw [hf]
-    simp only [List.length_cons, Polynomial.eval_add, Polynomial.eval_mul, Polynomial.eval_X,
-      Polynomial.eval_ofNat, Polynomial.eval_C, Polynomial.eval_pow, Polynomial.eval_one]
-    omega
+theorem length_parse (w : Word) : (parse w).length = (w.takeWhile id).length :=
+  length_rdClauses _ _
 
-/-- `(M, c, k)` is a verifier for SAT in the sense of `Complexity.InNP`. -/
-def SatVerifier (M : Machine) (c k : Nat) : Prop :=
-  PolynomialTimeMachine M ∧ ∀ x, SAT.SAT x ↔
-    ∃ w : Word, w.length ≤ powerBound c k x.length ∧ Accepts M (pairWords x w)
+/-- **Syntax check**: `w` codes a 3-CNF formula iff re-encoding the parse gives `w`. -/
+theorem valid_iff (w : Word) :
+    (∃ φ : SAT.CNF, SAT.encode φ = w ∧ SAT.IsThreeCNF φ) ↔ SAT.encode (parse w) = w := by
+  constructor
+  · rintro ⟨φ, rfl, h⟩
+    rw [parse_encode h]
+  · intro h
+    exact ⟨parse w, h, three_parse w⟩
 
-/-- **Named hypothesis (machine constructions for one SAT verifier).** Some verifier
-`(M, c, k)` of SAT has a polynomial-time witness function, and for every polynomial-time `g`
-the test `x ↦ [witnessFn M c k (g (true :: x)) = true :: x]` is decidable in polynomial time.
-Expected to hold for the library's verifier `Complexity.satVerifierMachine` (decode the pair
-code, run the verifier, compare); the machines are not built. -/
-def SatWitnessMachines : Prop :=
-  ∃ (M : Machine) (c k : Nat), SatVerifier M c k ∧ PolyTime (witnessFn M c k) ∧
-    ∀ g, PolyTime g → InP (fun x => witnessFn M c k (g (true :: x)) = true :: x)
+theorem length_writeNat (n : ℕ) : (SAT.writeNat n).length = n + 1 := by
+  induction n with
+  | zero => rfl
+  | succ n ih => simp [SAT.writeNat, ih]
 
-/-- **(b) P ≠ NP ⇒ a worst-case one-way function exists**, conditional on
-`SatWitnessMachines`. Cook–Levin (`inP_sat_iff_pEqNP`) supplies `SAT ∉ P`. -/
-theorem exists_worstCaseOneWay_of_not_pEqNP (hW : SatWitnessMachines) (h : ¬ PEqNP) :
-    ∃ f, WorstCaseOneWay f := by
-  obtain ⟨M, c, k, ⟨_, hSAT⟩, hfP, hdec⟩ := hW
-  have hnot : ¬ InP SAT.SAT := fun hP => h (inP_sat_iff_pEqNP.1 hP)
-  refine ⟨witnessFn M c k, hfP, honest_witnessFn M c k, ?_⟩
-  rintro ⟨g, hg, hinv⟩
-  apply hnot
-  have heq : SAT.SAT = fun x => witnessFn M c k (g (true :: x)) = true :: x := by
-    funext x
-    apply propext
-    rw [hSAT x]
-    constructor
-    · rintro ⟨w, hw, hA⟩
-      exact hinv _ ⟨_, witnessFn_pairCode hw hA⟩
-    · intro hx
-      obtain ⟨w, -, hw, hA⟩ := witnessFn_eq_true_cons hx
-      exact ⟨w, hw, hA⟩
-  rw [heq]
-  exact hdec g hg
-
-/-- **Worst-case equivalence in the single-tape model**: `P ≠ NP` iff a worst-case one-way
-function exists, conditional on `PreLangMachines` and `SatWitnessMachines` (`P ⊆ NP` and
-Cook–Levin are proved). Neither side is asserted. -/
-theorem not_pEqNP_iff_exists_worstCaseOneWay (hM : PreLangMachines) (hW : SatWitnessMachines) :
-    ¬ PEqNP ↔ ∃ f, WorstCaseOneWay f :=
-  ⟨exists_worstCaseOneWay_of_not_pEqNP hW, fun ⟨_, hf⟩ => not_pEqNP_of_worstCaseOneWay hM hf⟩
-
-end PNP.Machine.OneWay
+end PNP.Machine.SSR
 end
 
-/-! ## Source file `CobhamLean/Machine/SubsetSumXor.lean` (module `CobhamLean.Machine.SubsetSumXor`). -/
+/-! ## Source file `CobhamLean/Machine/SSRedBits.lean` (module `CobhamLean.Machine.SSRedBits`), core extract: `PNP.Machine.SSR.ones`. The rest of the file is in `CobhamLean.Library`. Its `open` command omits `PNP.Machine.SSX`, `PNP.Machine.SSX.Xor`, `PNP.Machine.SSX.Reduction`, `PNP.Machine.SSX.F8`, `PNP.Machine.BinAdd` of the source file (namespaces that the core does not contain). -/
 
 section
-/-!
-# The subset-sum XOR map in the single-tape machine model
 
-This file restates the main pieces of an earlier subset-sum development for the machine model of
-PALOMAR-2026-10-02-000013 (`Complexity.PolyTime`, `Complexity.InP`; copied under
-`CobhamLean/Vendor/`), with two changes.
+namespace PNP.Machine.SSR
 
-* **Honesty fix.** A state `(a, x, y)` is *valid* when the register `y` has at most
-  `regWidth a = Nat.size (∑ i, a i)` bits, the bit length of the largest subset sum. The bit
-  encoding `encState` writes `y` with exactly `regWidth a` bits, so `|y|` is fixed by `a`.
-  `P` preserves validity (`valid_P`), and the bit-level map `xorF` is honest (`honest_xorF`:
-  `|w| ≤ 3 |xorF w|`). In that earlier development the register is unbounded and the
-  realization `stdF` is not honest.
-* **Library 3-SAT.** The reduction starts from the library's `Complexity.SAT.ThreeSAT`
-  (encoding `SAT.encode`), so the NP-hardness of 3-SAT is the proved
-  `PNP.Machine.inP_threeSAT_iff_pEqNP`. Words that encode no 3-CNF formula go to a fixed
-  unsolvable instance, so the inverter test needs no separate syntax check.
+open Complexity PNP.Machine PNP.Machine.Arith PNP.Machine.XorF
 
-Main results:
+/-- The unary word of `n`. -/
+def ones (n : ℕ) : Word := List.replicate n true
 
-* `threeSAT_iff_mem_range`: `w ∈ 3-SAT ↔ ssRed w ∈ range xorF` (proved);
-* `inverterTestInP`: the counterpart of `InverterTestInP`, proved from `PolyTime xorF` and
-  `PolyTime ssRed` with the pairing combinator and the equality test of
-  `CobhamLean/Machine/Pairing.lean`;
-* `worstCaseOneWay_subsetSumXor_iff_not_pEqNP`: `xorF` is worst-case one-way iff `P ≠ NP`,
-  conditional on `PolyTime xorF`, `PolyTime ssRed` and `PreLangMachines`. Neither side is
-  asserted.
+end PNP.Machine.SSR
+end
 
-In this file `PolyTime xorF`, `PolyTime ssRed` and `PreLangMachines` are arguments of the
-theorems. They are discharged elsewhere: `PolyTime xorF` is `PNP.Machine.XorF.polyTime_xorF`
-(`CobhamLean/Machine/XorF.lean`), `PreLangMachines` is
-`PNP.Machine.PreLang.preLangMachines` (`CobhamLean/Machine/PreLang.lean`), and in place of
-`PolyTime ssRed` (not proved; its variable renumbering uses `List.dedup`) the padded reduction
-`PNP.Machine.SSR.ssRed₂` is proved polynomial-time and correct. The hypothesis-free
-equivalence is `worstCaseOneWay_subsetSumXor_iff_not_pEqNP''`
-(`CobhamLean/Machine/SubsetSumXorFinal.lean`).
--/
+/-! ## Source file `CobhamLean/Machine/SSRedMachine.lean` (module `CobhamLean.Machine.SSRedMachine`), core extract: `PNP.Machine.SSR.rdN_fst_le`, `PNP.Machine.SSR.rdN_snd_le`, `PNP.Machine.SSR.rdLit_snd_le`, `PNP.Machine.SSR.rdLit_var_le`, `PNP.Machine.SSR.rdLits_snd_le`, `PNP.Machine.SSR.rdLits_var_le`, `PNP.Machine.SSR.rdClause_snd_le`, `PNP.Machine.SSR.rdClause_fst_length`, `PNP.Machine.SSR.rdClause_var_le`, `PNP.Machine.SSR.length_writeValues_le`, `PNP.Machine.SSR.length_encodeClause_rdClause`, `PNP.Machine.SSR.writeNat_eq`, `PNP.Machine.SSR.nOnes`, `PNP.Machine.SSR.polyTime_nOnes`, `PNP.Machine.SSR.polyTime_nRest`, `PNP.Machine.SSR.litSign`, `PNP.Machine.SSR.polyTime_litSign`, `PNP.Machine.SSR.litVar`, `PNP.Machine.SSR.polyTime_litVar`, `PNP.Machine.SSR.polyTime_litRest`, `PNP.Machine.SSR.encodeLiteral_rdLit`, `PNP.Machine.SSR.litE`, `PNP.Machine.SSR.polyTime_litE`, `PNP.Machine.SSR.iterate_litE`, `PNP.Machine.SSR.clauseE`, `PNP.Machine.SSR.clauseE_eq`, `PNP.Machine.SSR.polyTime_clauseE`, `PNP.Machine.SSR.canonStep`, `PNP.Machine.SSR.iterate_canonStep`, `PNP.Machine.SSR.polyTime_canonLoop`, `PNP.Machine.SSR.polyTime_canon`, `PNP.Machine.SSR.inP_valid`, `PNP.Machine.SSR.ones_inj`. The rest of the file is in `CobhamLean.Library`. Its `open` command omits `PNP.Machine.SSX`, `PNP.Machine.BinAdd` of the source file (namespaces that the core does not contain). -/
 
-/-! ## Adapted from an earlier subset-sum development
+section
 
-CNF formulas, the digit reduction 3-SAT → subset sum (up to `satisfiable_iff_subsetSum`), and the
-construction `P`, `F`, `tgt` with its inversion lemmas, placed in the namespaces
-`PNP.Machine.SSX.F8`, `PNP.Machine.SSX.Reduction` and `PNP.Machine.SSX.Xor`. -/
+namespace PNP.Machine.SSR
 
-namespace PNP.Machine.SSX.F8
+open Complexity PNP.Machine PNP.Machine.Arith PNP.Machine.XorF PNP.Machine.Loops PNP.Machine.Pairing
 
-/-- A literal: variable index and polarity. -/
-abbrev Literal := ℕ × Bool
+/-! ### Length bounds of the parser -/
 
-/-- A clause: a disjunction of literals. -/
-abbrev Clause := List Literal
+theorem rdN_fst_le (r : Word) : (rdN r).1 ≤ r.length := by
+  simpa [rdN] using (List.takeWhile_sublist (p := id) (l := r)).length_le
 
-/-- A CNF formula: a conjunction of clauses. -/
-abbrev CNF := List Clause
-
-/-- `φ` is satisfiable: some assignment makes some literal of every clause true. -/
-def CNF.Satisfiable (φ : CNF) : Prop :=
-  ∃ σ : ℕ → Bool, ∀ C ∈ φ, ∃ l ∈ C, σ l.1 = l.2
-
-
-end PNP.Machine.SSX.F8
-
-/-! ## Part 1. 3-CNF satisfiability reduces to subset sum (the digit construction) -/
-
-namespace PNP.Machine.SSX.Reduction
-
-open F8 Finset
-
-/-! ### The instance -/
-
-/-- The distinct variables of `φ`, in order of first occurrence. -/
-def vars (φ : CNF) : List ℕ := (φ.flatten.map Prod.fst).dedup
-
-/-- Number of distinct variables of `φ`. Variable `v` gets position `(vars φ).idxOf v`, so the
-size of the instance depends on the number of variables, not on the size of their indices. -/
-def numVars (φ : CNF) : ℕ := (vars φ).length
-
-/-- Index set of the weights: for each variable position `i` and polarity `s` the number
-`(i, s)` (selected iff the variable gets value `s`), and for each clause `j` two slack numbers
-`(j, true)`, `(j, false)`. -/
-abbrev Idx (φ : CNF) := (Fin (numVars φ) × Bool) ⊕ (Fin φ.length × Bool)
-
-/-- The literal `l` is the literal `(i, s)`: its variable has position `i`, its polarity is
-`s`. -/
-def litMatch (φ : CNF) (e : Fin (numVars φ) × Bool) (l : Literal) : Bool :=
-  decide ((vars φ).idxOf l.1 = e.1.val ∧ l.2 = e.2)
-
-/-- Digit `k` (base `8`) of a weight. Positions `0, …, numVars φ - 1` are variable digits,
-positions `numVars φ + j` are clause digits. The number `(i, s)` has a `1` at variable digit `i`
-and, at clause digit `j`, the number of occurrences of the literal `(i, s)` in clause `j`. A
-slack number of clause `j` has a single `1` at clause digit `j`. -/
-def digit (φ : CNF) : Idx φ → ℕ → ℕ
-  | .inl e, k =>
-    if k = e.1.val then 1
-    else if numVars φ ≤ k then (φ.getD (k - numVars φ) []).countP (litMatch φ e) else 0
-  | .inr e, k => if k = numVars φ + e.1.val then 1 else 0
-
-/-- Number of digits: one per variable, one per clause. -/
-def numDigits (φ : CNF) : ℕ := numVars φ + φ.length
-
-/-- The base. Every column sum is at most `5` (two at a variable digit, at most three literal
-occurrences plus two slack numbers at a clause digit), so base `8` has no carries. -/
-def base : ℕ := 8
-
-/-- The weight with index `e`. -/
-def weight (φ : CNF) (e : Idx φ) : ℕ :=
-  ∑ k ∈ range (numDigits φ), digit φ e k * base ^ k
-
-/-- Target digits: `1` at every variable digit, `3` at every clause digit. -/
-def targetDigit (φ : CNF) (k : ℕ) : ℕ := if k < numVars φ then 1 else 3
-
-/-- The target: `1` at every variable digit and `3` at every clause digit, base `8`. -/
-def target (φ : CNF) : ℕ :=
-  ∑ k ∈ range (numDigits φ), targetDigit φ k * base ^ k
-
-/-- Column sum at digit `k` of the selected weights. -/
-def col (φ : CNF) (x : Idx φ → Bool) (k : ℕ) : ℕ :=
-  ∑ e, (x e).toNat * digit φ e k
-
-/-! ### Base-`B` digits without carries -/
-
-theorem ite_eq_toNat_mul (b : Bool) (a : ℕ) : (if b then a else 0) = b.toNat * a := by
-  cases b <;> simp
-
-/-- Digit vectors with all digits `< B` and equal value are equal. -/
-theorem eq_of_sum_digits {B : ℕ} : ∀ {K : ℕ} {c d : ℕ → ℕ}, (∀ k < K, c k < B) →
-    (∀ k < K, d k < B) → ∑ k ∈ range K, c k * B ^ k = ∑ k ∈ range K, d k * B ^ k →
-    ∀ k < K, c k = d k
-  | 0, _, _, _, _, _, k, hk => absurd hk (Nat.not_lt_zero k)
-  | K + 1, c, d, hc, hd, h, k, hk => by
-    rw [Finset.sum_range_succ', Finset.sum_range_succ'] at h
-    have hc0 := hc 0 (Nat.succ_pos K)
-    have hd0 := hd 0 (Nat.succ_pos K)
-    have e1 : ∀ f : ℕ → ℕ, ∑ i ∈ range K, f (i + 1) * B ^ (i + 1) =
-        B * ∑ i ∈ range K, f (i + 1) * B ^ i := by
-      intro f
-      rw [Finset.mul_sum]
-      exact Finset.sum_congr rfl fun i _ => by ring
-    rw [e1 c, e1 d, pow_zero, mul_one, mul_one] at h
-    have h0 : c 0 = d 0 := by
-      have := congrArg (· % B) h
-      simp only [Nat.mul_add_mod, Nat.mod_eq_of_lt hc0, Nat.mod_eq_of_lt hd0] at this
-      exact this
-    rcases k with _ | k
-    · exact h0
-    · have hB : 0 < B := lt_of_le_of_lt (Nat.zero_le _) hc0
-      rw [h0] at h
-      have h' := Nat.eq_of_mul_eq_mul_left hB (Nat.add_right_cancel h)
-      exact eq_of_sum_digits (c := fun i => c (i + 1)) (d := fun i => d (i + 1))
-        (fun i hi => hc _ (by omega)) (fun i hi => hd _ (by omega)) h' k (by omega)
-
-/-- A number with `K` digits `< B` is `< B ^ K`. -/
-theorem sum_digits_lt {B : ℕ} : ∀ {K : ℕ} {c : ℕ → ℕ}, (∀ k < K, c k < B) →
-    ∑ k ∈ range K, c k * B ^ k < B ^ K
-  | 0, _, _ => by simp
-  | K + 1, c, hc => by
-    rw [Finset.sum_range_succ, pow_succ]
-    have h1 := sum_digits_lt (K := K) (c := c) (fun k hk => hc k (by omega))
-    have h2 : c K + 1 ≤ B := hc K (by omega)
-    calc _ < B ^ K + c K * B ^ K := by omega
-      _ = (c K + 1) * B ^ K := by ring
-      _ ≤ B * B ^ K := Nat.mul_le_mul_right _ h2
-      _ = B ^ K * B := by ring
-
-/-- The selected sum, digit by digit. -/
-theorem sum_select (φ : CNF) (x : Idx φ → Bool) :
-    ∑ e, (if x e then weight φ e else 0) = ∑ k ∈ range (numDigits φ), col φ x k * base ^ k := by
-  simp only [ite_eq_toNat_mul, weight, col, Finset.mul_sum, Finset.sum_mul]
-  rw [Finset.sum_comm]
-  exact Finset.sum_congr rfl fun k _ => Finset.sum_congr rfl fun e _ => by ring
-
-/-! ### Column sums -/
-
-theorem mem_vars {φ : CNF} {C : Clause} (hC : C ∈ φ) {l : Literal} (hl : l ∈ C) :
-    l.1 ∈ vars φ :=
-  List.mem_dedup.2 (List.mem_map.2 ⟨l, List.mem_flatten.2 ⟨C, hC, hl⟩, rfl⟩)
-
-theorem col_var (φ : CNF) (x : Idx φ → Bool) {k : ℕ} (hk : k < numVars φ) :
-    col φ x k = (x (.inl (⟨k, hk⟩, true))).toNat + (x (.inl (⟨k, hk⟩, false))).toNat := by
-  rw [col, Fintype.sum_sum_type, Fintype.sum_prod_type]
-  have hr : ∑ e : Fin φ.length × Bool, (x (.inr e)).toNat * digit φ (.inr e) k = 0 := by
-    refine Finset.sum_eq_zero fun e _ => ?_
-    have : k ≠ numVars φ + e.1.val := by omega
-    simp [digit, this]
-  rw [hr, add_zero, Finset.sum_eq_single ⟨k, hk⟩]
-  · simp [digit]
-  · intro i _ hi
-    refine Finset.sum_eq_zero fun s _ => ?_
-    have h1 : k ≠ i.val := fun h => hi (Fin.ext h.symm)
-    have h2 : ¬ numVars φ ≤ k := by omega
-    simp [digit, h1, h2]
-  · simp
-
-theorem col_clause (φ : CNF) (x : Idx φ → Bool) (j : Fin φ.length) :
-    col φ x (numVars φ + j) = ∑ e, (x (.inl e)).toNat * φ[(j : ℕ)].countP (litMatch φ e) +
-      ((x (.inr (j, true))).toNat + (x (.inr (j, false))).toNat) := by
-  rw [col, Fintype.sum_sum_type]
-  congr 1
-  · refine Finset.sum_congr rfl fun e _ => ?_
-    have h1 : numVars φ + j ≠ e.1.val := by have := e.1.isLt; omega
-    simp [digit, h1]
-  · rw [Fintype.sum_prod_type, Finset.sum_eq_single j]
-    · simp [digit]
-    · intro i _ hi
-      refine Finset.sum_eq_zero fun s _ => ?_
-      have : (j : ℕ) ≠ i := fun h => hi (Fin.ext h.symm)
-      simp [digit, this]
-    · simp
-
-theorem sum_mul_litMatch (φ : CNF) (g : Fin (numVars φ) × Bool → ℕ) {l : Literal}
-    (hl : l.1 ∈ vars φ) :
-    ∑ e, g e * (if litMatch φ e l then 1 else 0) =
-      g (⟨(vars φ).idxOf l.1, List.idxOf_lt_length_of_mem hl⟩, l.2) := by
-  rw [Finset.sum_eq_single (⟨(vars φ).idxOf l.1, List.idxOf_lt_length_of_mem hl⟩, l.2)]
-  · simp [litMatch]
-  · rintro ⟨i, s⟩ _ hne
-    have : litMatch φ (i, s) l = false := by
-      simp only [litMatch, decide_eq_false_iff_not, not_and]
-      intro h1 h2
-      exact hne (Prod.ext (Fin.ext h1.symm) h2.symm)
-    simp [this]
-  · simp
-
-/-- Sum over the variable numbers of `g e` times the number of occurrences of `e` in `C`. -/
-theorem sum_mul_countP (φ : CNF) (g : Fin (numVars φ) × Bool → ℕ) (f : Literal → ℕ) :
-    ∀ C : Clause, (∀ l ∈ C, ∃ hl : l.1 ∈ vars φ,
-      g (⟨(vars φ).idxOf l.1, List.idxOf_lt_length_of_mem hl⟩, l.2) = f l) →
-    ∑ e, g e * C.countP (litMatch φ e) = (C.map f).sum
-  | [], _ => by simp
-  | l :: C, h => by
-    obtain ⟨hl, hf⟩ := h l List.mem_cons_self
-    simp only [List.countP_cons, mul_add, Finset.sum_add_distrib, List.map_cons, List.sum_cons]
-    rw [sum_mul_countP φ g f C (fun l' hl' => h l' (List.mem_cons_of_mem _ hl')),
-      sum_mul_litMatch φ g hl, hf, add_comm]
-
-/-- Number of literals of `C` made true by `σ` (with multiplicity). -/
-def trueCount (σ : ℕ → Bool) (C : Clause) : ℕ :=
-  (C.map fun l => (decide (σ l.1 = l.2)).toNat).sum
-
-theorem trueCount_le (σ : ℕ → Bool) : ∀ C : Clause, trueCount σ C ≤ C.length
-  | [] => by simp [trueCount]
-  | l :: C => by
-    have := trueCount_le σ C
-    have := Bool.toNat_le (decide (σ l.1 = l.2))
-    simp only [trueCount, List.map_cons, List.sum_cons, List.length_cons] at *
-    omega
-
-theorem trueCount_pos_iff (σ : ℕ → Bool) :
-    ∀ C : Clause, 0 < trueCount σ C ↔ ∃ l ∈ C, σ l.1 = l.2
-  | [] => by simp [trueCount]
-  | l :: C => by
-    have ih := trueCount_pos_iff σ C
-    simp only [trueCount, List.map_cons, List.sum_cons, List.mem_cons, exists_eq_or_imp] at *
-    rw [← ih]
-    by_cases h : σ l.1 = l.2 <;> simp [h]
-
-/-- For a selection that follows an assignment on the variable numbers, the column sum at
-clause digit `j` is the number of true literals of clause `j` plus the selected slack. -/
-theorem col_clause_of_sel (φ : CNF) (x : Idx φ → Bool) (σ : ℕ → Bool)
-    (hx : ∀ e, x (.inl e) = decide (σ (vars φ)[e.1] = e.2)) (j : Fin φ.length) :
-    col φ x (numVars φ + j) = trueCount σ φ[(j : ℕ)] +
-      ((x (.inr (j, true))).toNat + (x (.inr (j, false))).toNat) := by
-  rw [col_clause, trueCount, sum_mul_countP φ (fun e => (x (.inl e)).toNat)]
-  intro l hl
-  refine ⟨mem_vars (List.getElem_mem j.isLt) hl, ?_⟩
-  simp only [hx, Fin.getElem_fin, List.getElem_idxOf]
-
-/-- Column sums at clause digits are at most the clause length plus `2`. -/
-theorem col_clause_le (φ : CNF) (x : Idx φ → Bool) (j : Fin φ.length) :
-    col φ x (numVars φ + j) ≤ φ[(j : ℕ)].length + 2 := by
-  rw [col_clause]
-  set C := φ[(j : ℕ)] with hC
-  have hmem : C ∈ φ := List.getElem_mem j.isLt
-  let f : Literal → ℕ := fun l =>
-    if h : (vars φ).idxOf l.1 < numVars φ then (x (.inl (⟨_, h⟩, l.2))).toNat else 0
-  rw [sum_mul_countP φ (fun e => (x (.inl e)).toNat) f C
-    (fun l hl => ⟨mem_vars hmem hl, by
-      have h : (vars φ).idxOf l.1 < numVars φ := List.idxOf_lt_length_of_mem (mem_vars hmem hl)
-      simp only [f]
-      split_ifs
-      rfl⟩)]
-  have hf : (C.map f).sum ≤ C.length := by
-    have := List.sum_le_length_nsmul (C.map f) 1 (by
-      intro y hy
-      obtain ⟨l, -, rfl⟩ := List.mem_map.1 hy
-      simp only [f]
-      split_ifs
-      · exact Bool.toNat_le _
-      · exact Nat.zero_le _)
-    simpa using this
-  have := Bool.toNat_le (x (.inr (j, true)))
-  have := Bool.toNat_le (x (.inr (j, false)))
+theorem rdN_snd_le (r : Word) : (rdN r).2.length ≤ r.length := by
+  have := (List.dropWhile_suffix (p := id) (l := r)).length_le
+  simp only [rdN, List.length_drop]
   omega
 
-theorem col_lt (φ : CNF) (h3 : ∀ C ∈ φ, C.length ≤ 3) (x : Idx φ → Bool) {k : ℕ}
-    (hk : k < numDigits φ) : col φ x k < base := by
-  by_cases hkv : k < numVars φ
-  · rw [col_var φ x hkv]
-    have := Bool.toNat_le (x (.inl (⟨k, hkv⟩, true)))
-    have := Bool.toNat_le (x (.inl (⟨k, hkv⟩, false)))
-    simp only [base]
-    omega
-  · obtain ⟨j, rfl⟩ : ∃ j, k = numVars φ + j := ⟨k - numVars φ, by omega⟩
-    have hj : j < φ.length := by unfold numDigits at hk; omega
-    have h1 := col_clause_le φ x ⟨j, hj⟩
-    have h2 := h3 _ (List.getElem_mem hj)
-    simp only [base]
-    simp only at h1
-    omega
+theorem rdLit_snd_le (r : Word) : (rdLit r).2.length ≤ r.length := by
+  have := rdN_snd_le r.tail
+  simp only [rdLit, List.length_tail] at *
+  omega
 
-theorem targetDigit_lt (φ : CNF) (k : ℕ) : targetDigit φ k < base := by
-  unfold targetDigit base; split_ifs <;> omega
+theorem rdLit_var_le (r : Word) : (rdLit r).1.var ≤ r.length := by
+  have := rdN_fst_le r.tail
+  simp only [rdLit, List.length_tail] at *
+  omega
 
-/-- The selected sum hits the target iff every column sum equals its target digit. -/
-theorem sum_eq_target_iff (φ : CNF) (h3 : ∀ C ∈ φ, C.length ≤ 3) (x : Idx φ → Bool) :
-    ∑ e, (if x e then weight φ e else 0) = target φ ↔
-      ∀ k < numDigits φ, col φ x k = targetDigit φ k := by
-  rw [sum_select, target]
-  constructor
-  · exact eq_of_sum_digits (fun k hk => col_lt φ h3 x hk) (fun k _ => targetDigit_lt φ k)
-  · intro h
-    exact Finset.sum_congr rfl fun k hk => by rw [h k (Finset.mem_range.1 hk)]
+theorem rdLits_snd_le : ∀ (k : ℕ) (r : Word), (rdLits k r).2.length ≤ r.length
+  | 0, _ => le_rfl
+  | k + 1, r => (rdLits_snd_le k _).trans (rdLit_snd_le r)
 
-/-! ### Correctness on the index type `Idx φ` -/
+theorem rdLits_var_le : ∀ (k : ℕ) (r : Word), ∀ l ∈ (rdLits k r).1, l.var ≤ r.length
+  | 0, _ => by simp [rdLits]
+  | k + 1, r => by
+    intro l hl
+    simp only [rdLits, List.mem_cons] at hl
+    rcases hl with rfl | hl
+    · exact rdLit_var_le r
+    · exact (rdLits_var_le k _ l hl).trans (rdLit_snd_le r)
 
-/-- **Both directions of the reduction, on the index type `Idx φ`.** For a CNF formula with
-at most three literals per clause: `φ` is satisfiable iff some subset of the weights sums to
-the target. -/
-theorem satisfiable_iff_exists_sum_idx (φ : CNF) (h3 : ∀ C ∈ φ, C.length ≤ 3) :
-    φ.Satisfiable ↔ ∃ x : Idx φ → Bool, ∑ e, (if x e then weight φ e else 0) = target φ := by
-  simp only [sum_eq_target_iff φ h3]
-  constructor
-  · rintro ⟨σ, hσ⟩
-    let tc : Fin φ.length → ℕ := fun j => trueCount σ φ[(j : ℕ)]
-    let x : Idx φ → Bool := Sum.elim (fun e => decide (σ (vars φ)[e.1] = e.2))
-      (fun e => if e.2 then decide (tc e.1 ≤ 2) else decide (tc e.1 ≤ 1))
-    refine ⟨x, fun k hk => ?_⟩
-    by_cases hkv : k < numVars φ
-    · rw [col_var φ x hkv]
-      simp only [x, Sum.elim_inl, targetDigit, hkv, ite_true]
-      cases σ (vars φ)[k] <;> simp
-    · obtain ⟨j, rfl⟩ : ∃ j, k = numVars φ + j := ⟨k - numVars φ, by omega⟩
-      have hj : j < φ.length := by unfold numDigits at hk; omega
-      have h := col_clause_of_sel φ x σ (fun e => rfl) ⟨j, hj⟩
-      simp only at h
-      rw [h]
-      have hmem := List.getElem_mem hj
-      have hpos := (trueCount_pos_iff σ _).2 (hσ _ hmem)
-      have hle := (trueCount_le σ φ[j]).trans (h3 _ hmem)
-      simp only [x, Sum.elim_inr, ite_true, targetDigit, hkv, ite_false]
-      simp only [tc]
-      by_cases h2 : trueCount σ φ[j] ≤ 2 <;> by_cases h1 : trueCount σ φ[j] ≤ 1 <;>
-        simp [h1, h2] <;> omega
-  · rintro ⟨x, hx⟩
-    have hvar : ∀ i : Fin (numVars φ),
-        (x (.inl (i, true))).toNat + (x (.inl (i, false))).toNat = 1 := by
-      intro i
-      have h := hx i (by unfold numDigits; omega)
-      rw [col_var φ x i.isLt] at h
-      simpa [targetDigit] using h
-    let σ : ℕ → Bool := fun v =>
-      if h : (vars φ).idxOf v < numVars φ then x (.inl (⟨_, h⟩, true)) else false
-    have hσ : ∀ i : Fin (numVars φ), σ (vars φ)[i] = x (.inl (i, true)) := by
-      intro i
-      have hidx : (vars φ).idxOf (vars φ)[i] = i :=
-        (List.nodup_dedup _).idxOf_getElem i i.isLt
-      have hlt : (vars φ).idxOf (vars φ)[i] < numVars φ := hidx ▸ i.isLt
-      simp only [σ, hlt, ↓reduceDIte]
-      congr 3
-      exact Fin.ext hidx
-    have hsel : ∀ e, x (.inl e) = decide (σ (vars φ)[e.1] = e.2) := by
-      rintro ⟨i, s⟩
-      have := hvar i
-      rw [hσ i]
-      cases s <;> cases h1 : x (.inl (i, true)) <;> cases h2 : x (.inl (i, false)) <;>
-        simp_all
-    refine ⟨σ, fun C hC => ?_⟩
-    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hC
-    have h := hx (numVars φ + j) (by unfold numDigits; omega)
-    rw [col_clause_of_sel φ x σ hsel ⟨j, hj⟩] at h
-    have h' : 0 < trueCount σ φ[j] := by
-      have := Bool.toNat_le (x (.inr (⟨j, hj⟩, true)))
-      have := Bool.toNat_le (x (.inr (⟨j, hj⟩, false)))
-      simp only [targetDigit, show ¬ numVars φ + j < numVars φ by omega, ite_false] at h
-      omega
-    exact (trueCount_pos_iff σ _).1 h'
+theorem rdClause_snd_le (r : Word) : (rdClause r).2.length ≤ r.length :=
+  (rdLits_snd_le _ _).trans (rdN_snd_le r)
 
-end PNP.Machine.SSX.Reduction
+theorem rdClause_fst_length (r : Word) : (rdClause r).1.length ≤ 3 := by
+  simp [rdClause, length_rdLits]
 
-/-! ### The instance on `Fin n` and the main equivalence -/
+theorem rdClause_var_le (r : Word) : ∀ l ∈ (rdClause r).1, l.var ≤ r.length :=
+  fun l hl => (rdLits_var_le _ _ l hl).trans (rdN_snd_le r)
 
-namespace PNP.Machine.SSX.Reduction
-
-open F8 Finset
-
-/-- Number of weights: two per variable, two per clause. -/
-def ssSize (φ : CNF) : ℕ := numVars φ * 2 + φ.length * 2
-
-/-- The explicit enumeration `Fin (ssSize φ) ≃ Idx φ` (variable numbers first, then slack
-numbers; inside each block, index `2i + b`). -/
-def idxEquiv (φ : CNF) : Fin (ssSize φ) ≃ Idx φ :=
-  finSumFinEquiv.symm.trans
-    (Equiv.sumCongr (finProdFinEquiv.symm.trans (Equiv.prodCongr (Equiv.refl _) finTwoEquiv))
-      (finProdFinEquiv.symm.trans (Equiv.prodCongr (Equiv.refl _) finTwoEquiv)))
-
-/-- **The subset-sum weights of `φ`**, indexed by `Fin (ssSize φ)`. -/
-def ssWeights (φ : CNF) : Fin (ssSize φ) → ℕ := fun i => weight φ (idxEquiv φ i)
-
-/-- **The subset-sum target of `φ`.** -/
-def ssTarget (φ : CNF) : ℕ := target φ
-
-/-- Existence of a solution is invariant under re-indexing. -/
-theorem exists_sum_equiv {ι κ : Type} [Fintype ι] [Fintype κ] (e : κ ≃ ι) (w : ι → ℕ) (t : ℕ) :
-    (∃ x : κ → Bool, ∑ i, (if x i then w (e i) else 0) = t) ↔
-      ∃ y : ι → Bool, ∑ j, (if y j then w j else 0) = t := by
-  constructor
-  · rintro ⟨x, hx⟩
-    refine ⟨x ∘ e.symm, ?_⟩
-    rw [← hx, ← Equiv.sum_comp e]
-    simp
-  · rintro ⟨y, hy⟩
-    refine ⟨y ∘ e, ?_⟩
-    rw [← hy, ← Equiv.sum_comp e (fun j => if y j then w j else 0)]
-    rfl
-
-/-- **The reduction 3-SAT → subset sum is correct (both directions).** For a CNF formula `φ`
-with at most three literals in every clause, `φ` is satisfiable iff some subset of the weights
-`ssWeights φ` sums to `ssTarget φ`. -/
-theorem satisfiable_iff_subsetSum (φ : CNF) (h3 : ∀ C ∈ φ, C.length ≤ 3) :
-    φ.Satisfiable ↔ ∃ x : Fin (ssSize φ) → Bool,
-      ∑ i, (if x i then ssWeights φ i else 0) = ssTarget φ := by
-  rw [satisfiable_iff_exists_sum_idx φ h3]
-  exact (exists_sum_equiv (idxEquiv φ) (weight φ) (target φ)).symm
-
-end PNP.Machine.SSX.Reduction
-
-namespace PNP.Machine.SSX.Xor
-
-/-- A state `s = (a, x, y)`: weights `a`, selection bits `x`, a register `y`. The register is a
-natural number; xor on `ℕ` (`^^^`) is bitwise xor of the binary expansions padded with zeros,
-so `pad` is the binary expansion itself and no width has to be fixed. -/
-abbrev State (n : ℕ) := (Fin n → ℕ) × (Fin n → Bool) × ℕ
-
-variable {n : ℕ}
-
-/-- The subset sum `S_a(x) = Σ_{i : x i} a i` (the same sum as `PNP.OneWay.subsetSumFn`). -/
-def sumSel (a : Fin n → ℕ) (x : Fin n → Bool) : ℕ := ∑ i, if x i then a i else 0
-
-/-- Componentwise xor of two states. -/
-def sxor (s t : State n) : State n :=
-  (fun i => s.1 i ^^^ t.1 i, fun i => xor (s.2.1 i) (t.2.1 i), s.2.2 ^^^ t.2.2)
-
-/-- **The operation** `P(a, x, y) = (a, x, y ⊕ S_a(x))`. -/
-def P (s : State n) : State n := (s.1, s.2.1, s.2.2 ^^^ sumSel s.1 s.2.1)
-
-/-- `P` is an involution. -/
-theorem P_involutive : Function.Involutive (P (n := n)) := by
-  rintro ⟨a, x, y⟩
-  simp [P]
-
-/-- **The xor form**: `s ⊕ P(s) = (0, 0, S_a(x))`. -/
-theorem sxor_P (s : State n) : sxor s (P s) = (0, fun _ => false, sumSel s.1 s.2.1) := by
-  obtain ⟨a, x, y⟩ := s
-  ext i <;> simp [sxor, P]
-
-/-- **The subset-sum XOR map** with public weights: `s ↦ (a, s ⊕ P(s))`. -/
-def F (s : State n) : (Fin n → ℕ) × State n := (s.1, sxor s (P s))
-
-/-- The output of `F` that encodes the subset-sum target `t` for the weights `a`. -/
-def tgt (a : Fin n → ℕ) (t : ℕ) : (Fin n → ℕ) × State n := (a, (0, fun _ => false, t))
-
-theorem F_eq (s : State n) : F s = tgt s.1 (sumSel s.1 s.2.1) := by
-  rw [F, sxor_P]; rfl
-
-/-- Every output of `F` is a target `tgt a t`. -/
-theorem mem_range_F_iff (o : (Fin n → ℕ) × State n) :
-    o ∈ Set.range F ↔ o.2.1 = 0 ∧ o.2.2.1 = (fun _ => false) ∧ ∃ x, sumSel o.1 x = o.2.2.2 := by
-  constructor
-  · rintro ⟨s, rfl⟩
-    rw [F_eq]
-    exact ⟨rfl, rfl, s.2.1, rfl⟩
-  · rintro ⟨h1, h2, x, hx⟩
-    refine ⟨(o.1, x, 0), ?_⟩
-    rw [F_eq]
-    obtain ⟨a, ⟨z, b, t⟩⟩ := o
-    simp only at h1 h2 hx
-    subst h1 h2 hx
-    rfl
-
-theorem F_eq_tgt_iff (s : State n) (a : Fin n → ℕ) (t : ℕ) :
-    F s = tgt a t ↔ s.1 = a ∧ sumSel a s.2.1 = t := by
-  rw [F_eq]
-  constructor
-  · intro h
-    simp only [tgt, Prod.mk.injEq] at h
-    obtain ⟨rfl, -, -, rfl⟩ := h
-    exact ⟨rfl, rfl⟩
-  · rintro ⟨rfl, rfl⟩
-    rfl
-
-/-- **Inverting the subset-sum XOR map at a target is subset sum.** -/
-theorem exists_F_eq_tgt_iff (a : Fin n → ℕ) (t : ℕ) :
-    (∃ s, F s = tgt a t) ↔ ∃ x, sumSel a x = t := by
-  constructor
-  · rintro ⟨s, hs⟩
-    obtain ⟨rfl, h⟩ := (F_eq_tgt_iff s a t).1 hs
-    exact ⟨s.2.1, h⟩
-  · rintro ⟨x, hx⟩
-    exact ⟨(a, x, 0), (F_eq_tgt_iff _ a t).2 ⟨rfl, hx⟩⟩
-
-/-! ### Inverters and solvers, as functions on finite data -/
-
-/-- A solver read off from an inverter: invert at `tgt a t`, keep the selection bits. -/
-def solverOfInverter (inv : (Fin n → ℕ) × State n → State n) (a : Fin n → ℕ) (t : ℕ) :
-    Fin n → Bool :=
-  (inv (tgt a t)).2.1
-
-/-- **Inverter ⇒ solver.** An inverter of `F` on its range solves every solvable subset-sum
-instance. -/
-theorem solverOfInverter_spec {inv : (Fin n → ℕ) × State n → State n}
-    (hinv : ∀ o ∈ Set.range F, F (inv o) = o) {a : Fin n → ℕ} {t : ℕ}
-    (h : ∃ x, sumSel a x = t) : sumSel a (solverOfInverter inv a t) = t := by
-  obtain ⟨s, hs⟩ := (exists_F_eq_tgt_iff a t).2 h
-  have := hinv (tgt a t) ⟨s, hs⟩
-  exact ((F_eq_tgt_iff _ a t).1 this).2
-
-/-- An inverter built from a solver: keep the weights, solve, put `y = 0`. -/
-def inverterOfSolver (sol : (Fin n → ℕ) → ℕ → (Fin n → Bool)) (o : (Fin n → ℕ) × State n) :
-    State n :=
-  (o.1, sol o.1 o.2.2.2, 0)
-
-/-- **Solver ⇒ inverter.** A solver correct on solvable instances inverts `F` on its range. -/
-theorem inverterOfSolver_spec {sol : (Fin n → ℕ) → ℕ → (Fin n → Bool)}
-    (hsol : ∀ a t, (∃ x, sumSel a x = t) → sumSel a (sol a t) = t) :
-    ∀ o ∈ Set.range F, F (inverterOfSolver sol o) = o := by
-  rintro _ ⟨s, rfl⟩
-  rw [F_eq s, F_eq_tgt_iff]
-  exact ⟨rfl, hsol _ _ ⟨s.2.1, rfl⟩⟩
-
-/-- **3-SAT through the subset-sum XOR map.** A CNF formula with at most three literals per
-clause is satisfiable iff `F` can be inverted at the target `tgt (ssWeights φ) (ssTarget φ)`. -/
-theorem satisfiable_iff_exists_F_eq (φ : F8.CNF) (h3 : ∀ C ∈ φ, C.length ≤ 3) :
-    φ.Satisfiable ↔ ∃ s, F s = tgt (Reduction.ssWeights φ) (Reduction.ssTarget φ) := by
-  rw [exists_F_eq_tgt_iff, Reduction.satisfiable_iff_subsetSum φ h3]
-  rfl
-
-end PNP.Machine.SSX.Xor
-
-/-! ## The construction in the single-tape model (new) -/
-
-namespace PNP.Machine.SSX
-
-open Complexity PNP.Machine PNP.Machine.OneWay PNP.Machine.Pairing PNP.Machine.SSX.Xor
-  PNP.Machine.SSX.Reduction
-
-/-- A state with its number of weights. -/
-abbrev AnyState := Σ n : ℕ, State n
-
-/-- An output `(a, s ⊕ P s)` with its number of weights. -/
-abbrev AnyOut := Σ n : ℕ, (Fin n → ℕ) × State n
-
-/-! ### Library CNF formulas as `SSX.F8` formulas -/
-
-/-- A library formula as a list of `(variable, polarity)` clauses. -/
-def toF8 (φ : SAT.CNF) : F8.CNF := φ.map (fun C => C.map (fun l => (l.var, l.positive)))
-
-theorem evalLiteral_eq_true_iff (a : ℕ → Bool) (l : SAT.Literal) :
-    SAT.evalLiteral a l = true ↔ a l.var = l.positive := by
-  cases hp : l.positive <;> cases ha : a l.var <;> simp [SAT.evalLiteral, hp, ha]
-
-theorem satisfiable_toF8 (φ : SAT.CNF) : (toF8 φ).Satisfiable ↔ SAT.Satisfiable φ := by
-  unfold F8.CNF.Satisfiable SAT.Satisfiable toF8
-  simp only [SAT.evalCNF, SAT.evalClause, List.all_eq_true, List.any_eq_true,
-    evalLiteral_eq_true_iff]
-  constructor
-  · rintro ⟨σ, h⟩
-    refine ⟨σ, fun C hC => ?_⟩
-    obtain ⟨l, hl, e⟩ := h _ (List.mem_map_of_mem hC)
-    obtain ⟨l', hl', rfl⟩ := List.mem_map.1 hl
-    exact ⟨l', hl', e⟩
-  · rintro ⟨σ, h⟩
-    refine ⟨σ, fun C hC => ?_⟩
-    obtain ⟨D, hD, rfl⟩ := List.mem_map.1 hC
-    obtain ⟨l, hl, e⟩ := h D hD
-    exact ⟨_, List.mem_map_of_mem hl, e⟩
-
-theorem three_toF8 {φ : SAT.CNF} (h : SAT.IsThreeCNF φ) : ∀ C ∈ toF8 φ, C.length ≤ 3 := by
-  intro C hC
-  simp only [toF8, List.mem_map] at hC
-  obtain ⟨D, hD, rfl⟩ := hC
-  simpa using h D hD
-
-/-! ### Bit encodings -/
-
-/-- The `w` low-order bits of `v`, least significant first. -/
-def fixedBits (w v : ℕ) : Word := List.ofFn (fun i : Fin w => v.testBit i)
-
-/-- The binary digits of `v`, least significant first: `Nat.size v` bits. -/
-def bin (v : ℕ) : Word := fixedBits v.size v
-
-@[simp] theorem length_fixedBits (w v : ℕ) : (fixedBits w v).length = w := List.length_ofFn
-
-theorem fixedBits_inj {w u v : ℕ} (hu : u < 2 ^ w) (hv : v < 2 ^ w)
-    (h : fixedBits w u = fixedBits w v) : u = v := by
-  have hf := List.ofFn_injective h
-  have := congrArg Nat.ofBits hf
-  rw [Nat.ofBits_testBit, Nat.ofBits_testBit, Nat.mod_eq_of_lt hu, Nat.mod_eq_of_lt hv] at this
-  exact this
-
-theorem bin_injective : Function.Injective bin := by
-  intro u v h
-  have hs : u.size = v.size := by simpa [bin] using congrArg List.length h
-  unfold bin at h
-  rw [hs] at h
-  exact fixedBits_inj (hs ▸ Nat.lt_size_self u) (Nat.lt_size_self v) h
-
-theorem pairWords_inj {a b c d : Word} (h : pairWords a b = pairWords c d) : a = c ∧ b = d := by
-  have := congrArg StackPair.decodePair h
-  simpa using this
-
-@[simp] theorem length_pairWords (a b : Word) :
-    (pairWords a b).length = 2 * a.length + 1 + b.length := by
-  simp [pairWords]; omega
-
-/-- A list of numbers: `pairWords (bin v₁) (pairWords (bin v₂) (… []))`. -/
-def encVec : List ℕ → Word
-  | [] => []
-  | v :: vs => pairWords (bin v) (encVec vs)
-
-theorem encVec_injective : Function.Injective encVec := by
-  intro l l' h
-  induction l generalizing l' with
-  | nil => cases l' with
-    | nil => rfl
-    | cons v vs => simp [encVec, pairWords] at h
-  | cons v vs ih => cases l' with
-    | nil => simp [encVec, pairWords] at h
-    | cons v' vs' =>
-      obtain ⟨h1, h2⟩ := pairWords_inj h
-      rw [bin_injective h1, ih h2]
-
-theorem length_le_length_encVec (l : List ℕ) : l.length ≤ (encVec l).length := by
-  induction l with
-  | nil => simp [encVec]
-  | cons v vs ih => simp [encVec]; omega
-
-theorem sum_lt_two_pow_length_encVec (l : List ℕ) : l.sum < 2 ^ (encVec l).length := by
-  induction l with
-  | nil => simp [encVec]
-  | cons v vs ih =>
-    simp only [encVec, length_pairWords, List.sum_cons, bin, length_fixedBits]
-    have hv := Nat.lt_size_self v
-    have h1 : 2 ^ v.size ≤ 2 ^ (2 * v.size + (encVec vs).length) :=
-      Nat.pow_le_pow_right (by norm_num) (by omega)
-    have h2 : 2 ^ (encVec vs).length ≤ 2 ^ (2 * v.size + (encVec vs).length) :=
-      Nat.pow_le_pow_right (by norm_num) (by omega)
-    have h3 : 2 ^ (2 * v.size + 1 + (encVec vs).length) =
-        2 * 2 ^ (2 * v.size + (encVec vs).length) := by
-      rw [show 2 * v.size + 1 + (encVec vs).length = (2 * v.size + (encVec vs).length) + 1 by
-        omega, pow_succ]; ring
+theorem length_writeValues_le {B : ℕ} : ∀ (C : SAT.Clause), (∀ l ∈ C, l.var ≤ B) →
+    (SAT.writeValues SAT.encodeLiteral C).length ≤ C.length * (B + 2)
+  | [], _ => by simp [SAT.writeValues]
+  | l :: C, h => by
+    have h1 := h l List.mem_cons_self
+    have h2 := length_writeValues_le C (fun x hx => h x (List.mem_cons_of_mem _ hx))
+    simp only [SAT.writeValues, List.length_append, SAT.encodeLiteral, List.length_cons,
+      length_writeNat]
+    rw [Nat.succ_mul]
     omega
 
-/-! ### Valid states and their codes -/
+theorem length_encodeClause_rdClause (r : Word) :
+    (SAT.encodeClause (rdClause r).1).length ≤ 3 * r.length + 10 := by
+  have h1 := length_writeValues_le _ (rdClause_var_le r)
+  have h2 := rdClause_fst_length r
+  have h3 : (rdClause r).1.length * (r.length + 2) ≤ 3 * (r.length + 2) :=
+    Nat.mul_le_mul_right _ h2
+  simp only [SAT.encodeClause, SAT.writeList, List.length_append, length_writeNat]
+  omega
 
-variable {n : ℕ}
+/-! ### Reading machines -/
 
-/-- Width of the register: the bit length of `∑ i, a i`, the largest subset sum. -/
-def regWidth (a : Fin n → ℕ) : ℕ := (∑ i, a i).size
+theorem writeNat_eq (n : ℕ) : SAT.writeNat n = ones n ++ [false] := by
+  induction n with
+  | zero => rfl
+  | succ n ih => simp [SAT.writeNat, ih, ones, List.replicate_succ]
 
-/-- A state is valid when its register fits in `regWidth a` bits. -/
-def Valid (s : State n) : Prop := s.2.2 < 2 ^ regWidth s.1
+/-- The leading ones of a word. -/
+def nOnes (r : Word) : Word := ones (rdN r).1
 
-theorem sumSel_le (a : Fin n → ℕ) (x : Fin n → Bool) : sumSel a x ≤ ∑ i, a i :=
-  Finset.sum_le_sum fun i _ => by split <;> omega
+theorem polyTime_nOnes : PolyTime nOnes :=
+  polyTime_congr (fun r => by simp [nOnes, ones, rdN]) (polyTime_comp polyTime_pairSnd polyTime_ones)
 
-theorem sumSel_lt (a : Fin n → ℕ) (x : Fin n → Bool) : sumSel a x < 2 ^ regWidth a :=
-  lt_of_le_of_lt (sumSel_le a x) (Nat.lt_size_self _)
+theorem polyTime_nRest : PolyTime (fun r => (rdN r).2) :=
+  polyTime_congr (fun r => by simp [rdN, List.drop_one])
+    (polyTime_comp polyTime_tail (polyTime_comp polyTime_pairFst polyTime_ones))
 
-/-- `P` maps valid states to valid states: the register stays within `regWidth a` bits. -/
-theorem valid_P {s : State n} (h : Valid s) : Valid (P s) :=
-  Nat.xor_lt_two_pow h (sumSel_lt _ _)
+/-- The sign of the literal at the front, as a one-bit word. -/
+def litSign (r : Word) : Word := [r.headD false]
 
-/-- The weights, as a list of binary numbers. -/
-def encWeights (a : Fin n → ℕ) : Word := encVec (List.ofFn a)
+theorem polyTime_litSign : PolyTime litSign :=
+  polyTime_congr (fun r => rfl)
+    (polyTime_bitCase (p := fun r => r) (f := fun b _ => [b]) polyTime_id
+      (fun b => polyTime_const [b]))
 
-theorem encWeights_inj {m : ℕ} {a : Fin n → ℕ} {b : Fin m → ℕ}
-    (h : encWeights a = encWeights b) : (⟨n, a⟩ : Σ n, Fin n → ℕ) = ⟨m, b⟩ :=
-  List.ofFn_inj'.1 (encVec_injective h)
+/-- The index of the literal at the front, in unary. -/
+def litVar (r : Word) : Word := ones (rdLit r).1.var
 
-theorem regWidth_le (a : Fin n → ℕ) : regWidth a ≤ (encWeights a).length := by
-  apply Nat.size_le.2
-  have := sum_lt_two_pow_length_encVec (List.ofFn a)
-  rwa [List.sum_ofFn] at this
+theorem polyTime_litVar : PolyTime litVar :=
+  polyTime_congr (f := fun r => nOnes r.tail) (fun r => rfl)
+    (polyTime_comp polyTime_nOnes polyTime_tail)
 
-theorem le_length_encWeights (a : Fin n → ℕ) : n ≤ (encWeights a).length := by
-  have := length_le_length_encVec (List.ofFn a)
-  simpa [encWeights] using this
+theorem polyTime_litRest : PolyTime (fun r => (rdLit r).2) :=
+  polyTime_congr (f := fun r => (rdN r.tail).2) (fun r => rfl)
+    (polyTime_comp (g := fun r => (rdN r).2) (f := List.tail) polyTime_nRest polyTime_tail)
 
-/-- The code of a state `(a, x, y)`: weights, selection bits, then `y` in exactly
-`regWidth a` bits. -/
-def encState (s : AnyState) : Word :=
-  pairWords (encWeights s.2.1) (pairWords (List.ofFn s.2.2.1) (fixedBits (regWidth s.2.1) s.2.2.2))
+theorem encodeLiteral_rdLit (r : Word) :
+    SAT.encodeLiteral (rdLit r).1 = litSign r ++ litVar r ++ [false] := by
+  simp [SAT.encodeLiteral, writeNat_eq, litSign, litVar, rdLit]
 
-/-- The code of an output `(a, (b, z, t))`: a leading `true`, then the four components. -/
-def encOut (o : AnyOut) : Word :=
-  true :: pairWords (encWeights o.2.1)
-    (pairWords (encWeights o.2.2.1) (pairWords (List.ofFn o.2.2.2.1) (bin o.2.2.2.2)))
+/-! ### Re-encoding the parse -/
 
-theorem encState_inj {s s' : AnyState} (hs : Valid s.2) (hs' : Valid s'.2)
-    (h : encState s = encState s') : s = s' := by
-  obtain ⟨n, a, x, y⟩ := s
-  obtain ⟨m, a', x', y'⟩ := s'
-  obtain ⟨h1, h2⟩ := pairWords_inj h
-  obtain ⟨h3, h4⟩ := pairWords_inj h2
-  obtain ⟨rfl, ha⟩ := Sigma.mk.inj_iff.1 (encWeights_inj h1)
-  obtain rfl := eq_of_heq ha
-  obtain rfl := List.ofFn_injective h3
-  obtain rfl := fixedBits_inj hs hs' h4
-  rfl
+/-- Copy one literal. -/
+def litE (t : Word) : Word :=
+  pairWords (pairFst t ++ (litSign (pairSnd t) ++ litVar (pairSnd t) ++ [false]))
+    (rdLit (pairSnd t)).2
 
-theorem encOut_inj {o o' : AnyOut} (h : encOut o = encOut o') : o = o' := by
-  obtain ⟨n, a, b, z, t⟩ := o
-  obtain ⟨m, a', b', z', t'⟩ := o'
-  simp only [encOut, List.cons.injEq, true_and] at h
-  obtain ⟨h1, h2⟩ := pairWords_inj h
-  obtain ⟨h3, h4⟩ := pairWords_inj h2
-  obtain ⟨h5, h6⟩ := pairWords_inj h4
-  obtain ⟨rfl, ha⟩ := Sigma.mk.inj_iff.1 (encWeights_inj h1)
-  obtain rfl := eq_of_heq ha
-  obtain ⟨-, hb⟩ := Sigma.mk.inj_iff.1 (encWeights_inj h3)
-  obtain rfl := eq_of_heq hb
-  obtain rfl := List.ofFn_injective h5
-  obtain rfl := bin_injective h6
-  rfl
+theorem polyTime_litE : PolyTime litE :=
+  polyTime_pair (PolyTime.append polyTime_pairFst (PolyTime.append (PolyTime.append
+    (polyTime_comp polyTime_litSign polyTime_pairSnd) (polyTime_comp polyTime_litVar
+      polyTime_pairSnd)) (polyTime_const [false])))
+    (polyTime_comp (g := fun r => (rdLit r).2) (f := pairSnd) polyTime_litRest polyTime_pairSnd)
 
-/-! ### The bit-level map -/
+theorem iterate_litE : ∀ (k : ℕ) (out r : Word),
+    iterate litE k (pairWords out r) =
+      pairWords (out ++ SAT.writeValues SAT.encodeLiteral (rdLits k r).1) (rdLits k r).2
+  | 0, out, r => by simp [rdLits, SAT.writeValues]
+  | k + 1, out, r => by
+    simp only [iterate]
+    rw [show litE (pairWords out r) = pairWords (out ++ SAT.encodeLiteral (rdLit r).1)
+      (rdLit r).2 by simp [litE, encodeLiteral_rdLit], iterate_litE k]
+    simp [rdLits, SAT.writeValues]
 
-/-- **The subset-sum XOR map at the bit level.** On the code of a valid state `s = (a, x, y)` it
-writes the code of `F s = (a, s ⊕ P s) = (a, (0, 0, S_a(x)))`; every other word `w` goes to
-`false :: w`, outside the range of `encOut`. -/
-noncomputable def xorF (w : Word) : Word :=
-  @dite _ (∃ s : AnyState, Valid s.2 ∧ encState s = w) (Classical.propDecidable _)
-    (fun h => encOut ⟨h.choose.1, F h.choose.2⟩) (fun _ => false :: w)
+/-- Copy one clause (at most three literals): `pairWords (code) (rest)`. -/
+def clauseE (r : Word) : Word :=
+  iterate litE (min (nOnes r).length 3)
+    (pairWords ((nOnes r).take (ones 3).length ++ [false]) (rdN r).2)
 
-theorem xorF_encState {s : AnyState} (hs : Valid s.2) :
-    xorF (encState s) = encOut ⟨s.1, F s.2⟩ := by
-  have h : ∃ s' : AnyState, Valid s'.2 ∧ encState s' = encState s := ⟨s, hs, rfl⟩
-  unfold xorF
-  rw [dite_eq_left_of_eq_true (eq_true h)]
-  obtain ⟨hv, he⟩ := h.choose_spec
-  rw [encState_inj hv hs he]
+theorem clauseE_eq (r : Word) :
+    clauseE r = pairWords (SAT.encodeClause (rdClause r).1) (rdClause r).2 := by
+  unfold clauseE
+  rw [iterate_litE]
+  simp [nOnes, ones, rdClause, SAT.encodeClause, SAT.writeList, length_rdLits, writeNat_eq,
+    List.take_replicate]
+  rw [Nat.min_comm]
 
-/-- The encoded target `tgt a t` is in the range of `xorF` iff the subset-sum instance
-`(a, t)` is solvable. -/
-theorem mem_range_xorF_iff (a : Fin n → ℕ) (t : ℕ) :
-    encOut ⟨n, tgt a t⟩ ∈ Set.range xorF ↔ ∃ x, sumSel a x = t := by
-  rw [← exists_F_eq_tgt_iff]
-  constructor
-  · rintro ⟨w, hw⟩
-    unfold xorF at hw
-    split at hw
-    · rename_i h
-      generalize h.choose = c at hw
-      obtain ⟨m, s⟩ := c
-      obtain ⟨hn, hF⟩ := Sigma.mk.inj_iff.1 (encOut_inj hw)
-      subst hn
-      exact ⟨_, eq_of_heq hF⟩
-    · simp [encOut] at hw
-  · rintro ⟨s, hs⟩
-    have hv : Valid (s.1, s.2.1, 0) := Nat.two_pow_pos _
-    refine ⟨encState ⟨n, (s.1, s.2.1, 0)⟩, ?_⟩
-    rw [xorF_encState hv, ← hs, F_eq, F_eq]
+theorem polyTime_clauseE : PolyTime clauseE :=
+  polyTime_iterateMin polyTime_litE polyTime_nOnes
+    (polyTime_pair (PolyTime.append (PolyTime.take (polyTime_const _) polyTime_nOnes)
+      (polyTime_const [false])) polyTime_nRest) 3
 
-/-- **Honesty**: `|w| ≤ 3 |xorF w|` for every word `w`. -/
-theorem honest_xorF : Honest xorF := by
-  refine ⟨Polynomial.C 3 * Polynomial.X, fun w => ?_⟩
-  simp only [Polynomial.eval_mul, Polynomial.eval_C, Polynomial.eval_X]
-  unfold xorF
-  split
-  · rename_i h
-    obtain ⟨-, hw⟩ := h.choose_spec
-    generalize h.choose = c at hw ⊢
-    subst hw
-    obtain ⟨m, a, x, y⟩ := c
-    have h1 := regWidth_le a
-    have h2 := le_length_encWeights a
-    simp only [encState, encOut, F, length_pairWords, List.length_cons, List.length_ofFn,
-      length_fixedBits]
-    omega
-  · simp; omega
+/-- The clause loop of the re-encoding. -/
+def canonStep : Word → Word :=
+  accStep (fun r => pairSnd (clauseE r)) (fun s => pairSnd s ++ pairFst (clauseE (pairFst s)))
 
-/-! ### The reduction from the library's 3-SAT -/
+theorem iterate_canonStep : ∀ (k : ℕ) (r acc : Word),
+    iterate canonStep k (pairWords r acc) =
+      pairWords (rdClauses k r).2 (acc ++ SAT.writeValues SAT.encodeClause (rdClauses k r).1)
+  | 0, r, acc => by simp [rdClauses, SAT.writeValues]
+  | k + 1, r, acc => by
+    simp only [iterate]
+    rw [show canonStep (pairWords r acc) = pairWords (rdClause r).2
+      (acc ++ SAT.encodeClause (rdClause r).1) by simp [canonStep, accStep, clauseE_eq],
+      iterate_canonStep k]
+    simp [rdClauses, SAT.writeValues]
 
-/-- **The reduction at the bit level.** The code of a 3-CNF formula `φ` goes to the encoded
-target `tgt (ssWeights φ) (ssTarget φ)` (formula translated by `toF8`); every other word goes
-to the encoded target `1` with no weights, which is unsolvable. -/
-noncomputable def ssRed (w : Word) : Word :=
-  @dite _ (∃ φ : SAT.CNF, SAT.encode φ = w ∧ SAT.IsThreeCNF φ) (Classical.propDecidable _)
-    (fun h => encOut ⟨ssSize (toF8 h.choose),
-      tgt (ssWeights (toF8 h.choose)) (ssTarget (toF8 h.choose))⟩)
-    (fun _ => encOut ⟨0, tgt (fun _ => 0) 1⟩)
+theorem polyTime_canonLoop : PolyTime (iterW canonStep) :=
+  polyTime_accLoop (q := fun n => 3 * n + 10)
+    (polyTime_comp polyTime_pairSnd polyTime_clauseE)
+    (PolyTime.append polyTime_pairSnd
+      (polyTime_comp polyTime_pairFst (polyTime_comp polyTime_clauseE polyTime_pairFst)))
+    (fun a => by rw [clauseE_eq]; simpa using rdClause_snd_le a)
+    ((PolynomialBound.constant 3).mul PolynomialBound.identity |>.add
+      (PolynomialBound.constant 10))
+    (fun m n h => by simp only; omega)
+    (fun s => by
+      rw [clauseE_eq]
+      simpa using length_encodeClause_rdClause (pairFst s))
 
-/-- **3-SAT reduces to inverting `xorF`**: `w ∈ 3-SAT` iff `ssRed w` is in the range of
-`xorF`. -/
-theorem threeSAT_iff_mem_range (w : Word) : SAT.ThreeSAT w ↔ ssRed w ∈ Set.range xorF := by
-  by_cases h : ∃ φ : SAT.CNF, SAT.encode φ = w ∧ SAT.IsThreeCNF φ
-  · unfold ssRed
-    rw [dite_eq_left_of_eq_true (eq_true h), mem_range_xorF_iff]
-    have hs := satisfiable_iff_subsetSum (toF8 h.choose) (three_toF8 h.choose_spec.2)
-    rw [satisfiable_toF8] at hs
-    rw [show (∃ x, sumSel (ssWeights (toF8 h.choose)) x = ssTarget (toF8 h.choose)) ↔
-      SAT.Satisfiable h.choose from hs.symm]
-    constructor
-    · rintro ⟨φ, rfl, -, hsat⟩
-      rwa [SAT.encode_injective _ _ h.choose_spec.1]
-    · intro hsat
-      exact ⟨h.choose, h.choose_spec.1, h.choose_spec.2, hsat⟩
-  · unfold ssRed
-    rw [dite_eq_right_of_eq_false (eq_false h), mem_range_xorF_iff]
-    constructor
-    · rintro ⟨φ, he, h3, -⟩
-      exact absurd ⟨φ, he, h3⟩ h
-    · rintro ⟨x, hx⟩
-      simp [sumSel] at hx
+/-- **Re-encoding the parse is polynomial-time.** -/
+theorem polyTime_canon : PolyTime (fun w => SAT.encode (parse w)) := by
+  have h := PolyTime.append (PolyTime.append polyTime_nOnes (polyTime_const [false]))
+    (polyTime_comp polyTime_pairSnd (polyTime_comp polyTime_canonLoop
+      (polyTime_pair (polyTime_pair polyTime_nRest (polyTime_const [])) polyTime_nOnes)))
+  refine polyTime_congr (fun w => ?_) h
+  simp only [iterW, pairFst_pairWords, pairSnd_pairWords, nOnes, ones, List.length_replicate,
+    iterate_canonStep, List.nil_append]
+  simp [SAT.encode, SAT.writeList, parse, length_rdClauses, writeNat_eq, ones]
 
-/-! ### The machine-level statements -/
+/-- **The syntax check is in P.** -/
+theorem inP_valid : InP (fun w => SAT.encode (parse w) = w) := inP_eq polyTime_canon polyTime_id
 
-/-- For every polynomial-time `g`, the
-test `xorF (g (ssRed w)) = ssRed w` is decidable in polynomial time. (The syntax check of the
-old test is absorbed into `ssRed`.) -/
-def InverterTestInP : Prop :=
-  ∀ g : Word → Word, PolyTime g → InP (fun w => xorF (g (ssRed w)) = ssRed w)
+theorem ones_inj {a b : ℕ} : ones a = ones b ↔ a = b :=
+  ⟨fun h => by simpa [ones] using congrArg List.length h, fun h => h ▸ rfl⟩
 
-/-- `InverterTestInP` holds once `xorF` and `ssRed` are polynomial-time: pair the two sides
-(`polyTime_pair`) and compare (`inP_eqLang`). -/
-theorem inverterTestInP (hf : PolyTime xorF) (hred : PolyTime ssRed) : InverterTestInP :=
-  fun g hg => inP_eq (A := fun w => xorF (g (ssRed w))) (B := ssRed)
-    (polyTime_comp hf (polyTime_comp hg hred)) hred
+end PNP.Machine.SSR
+end
 
-/-- A polynomial-time inverter of `xorF` puts the library's 3-SAT in P. -/
-theorem inP_threeSAT_of_inverter (hT : InverterTestInP) {g : Word → Word} (hg : PolyTime g)
-    (hinv : InvertsOnRange xorF g) : InP SAT.ThreeSAT := by
-  have h : SAT.ThreeSAT = fun w => xorF (g (ssRed w)) = ssRed w :=
-    funext fun w => propext ((threeSAT_iff_mem_range w).trans
-      ⟨fun hw => hinv _ hw, fun hw => ⟨_, hw⟩⟩)
-  rw [h]
-  exact hT g hg
+/-! ## Source file `CobhamLean/Machine/CobhamPNP.lean` (module `CobhamLean.Machine.CobhamPNP`), core extract: `PNP.Machine.CobhamFP.inP_iff_cobham`, `PNP.Machine.CobhamFP.inP_iff_cobham'`. The rest of the file is in `CobhamLean.Library`. Its `open` command omits `PNP.Machine.OneWay` of the source file (namespaces that the core does not contain). -/
 
-/-- **P ≠ NP ⇒ `xorF` is worst-case one-way**, conditional on `PolyTime xorF` and
-`PolyTime ssRed`. Cook–Levin for 3-SAT (`inP_threeSAT_iff_pEqNP`) is proved. -/
-theorem worstCaseOneWay_xorF_of_not_pEqNP (hf : PolyTime xorF) (hred : PolyTime ssRed)
-    (h : ¬ PEqNP) : WorstCaseOneWay xorF :=
-  ⟨hf, honest_xorF, fun ⟨_, hg, hinv⟩ =>
-    h (inP_threeSAT_iff_pEqNP.1 (inP_threeSAT_of_inverter (inverterTestInP hf hred) hg hinv))⟩
+section
 
-/-- **The subset-sum XOR map is worst-case one-way iff P ≠ NP** (single-tape model), conditional
-on `PolyTime xorF`, `PolyTime ssRed` and `PreLangMachines`. Neither side is asserted. -/
-theorem worstCaseOneWay_subsetSumXor_iff_not_pEqNP (hf : PolyTime xorF)
-    (hred : PolyTime ssRed) (hM : PreLangMachines) : WorstCaseOneWay xorF ↔ ¬ PEqNP :=
-  ⟨fun hw => not_pEqNP_of_worstCaseOneWay hM hw, worstCaseOneWay_xorF_of_not_pEqNP hf hred⟩
+namespace PNP.Machine.CobhamFP
 
-/-! ### Non-vacuity -/
+open Complexity PNP.Machine
 
-/-- The empty formula is a 3-CNF formula and is satisfiable, so its code is in 3-SAT and
-`ssRed` sends it into the range of `xorF`. -/
-example : ssRed (SAT.encode []) ∈ Set.range xorF :=
-  (threeSAT_iff_mem_range _).1 ⟨[], rfl, by simp [SAT.IsThreeCNF], ⟨fun _ => true, rfl⟩⟩
+/-- **`L ∈ P` iff its one-bit indicator is Cobham-definable.** The indicator is the word
+`[decide (L x)]`, the encoding used by `PNP.Machine.inP_iff_polyTime_indicator`. -/
+theorem inP_iff_cobham (L : Language) :
+    InP L ↔ Cobham (fun x => [@decide (L x) (Classical.propDecidable _)]) :=
+  (inP_iff_polyTime_indicator L).trans cobham_iff_polyTime.symm
 
-/-- The one-weight state `(a, x, y) = ((5), (true), 3)` is valid (`regWidth = 3` bits) and
-`xorF` sends its code to the encoded target `5`. -/
-example : xorF (encState ⟨1, (fun _ => 5, fun _ => true, 3)⟩) =
-    encOut ⟨1, tgt (fun _ => 5) 5⟩ := by
-  have h5 : (∑ _i : Fin 1, (5 : ℕ)) = 5 := by simp
-  have hv : Valid ((fun _ => 5, fun _ => true, 3) : State 1) := by
-    show 3 < 2 ^ Nat.size (∑ _i : Fin 1, (5 : ℕ))
-    rw [h5]
-    exact lt_trans (by norm_num) (Nat.lt_size_self 5)
-  rw [xorF_encState hv, F_eq]
-  rfl
+/-- `inP_iff_cobham` for a language with a given decidability instance. -/
+theorem inP_iff_cobham' (L : Language) [DecidablePred L] :
+    InP L ↔ Cobham (fun x => [decide (L x)]) := by
+  rw [inP_iff_cobham]
+  exact ⟨fun h => h.congr fun x => by congr 2,
+    fun h => h.congr fun x => by congr 2⟩
 
-end PNP.Machine.SSX
+end PNP.Machine.CobhamFP
 end
 
 end

@@ -41,16 +41,22 @@ other results are stated in.
   compiles it alone, so it may not import any project file; since the Solution's definitions
   come from `CobhamLean.Defs`, both sides declare the same constants.
 - `CobhamLean/Solution.lean`: the same statements, verbatim, proved from the library.
-- `CobhamLean/Library.lean` and `CobhamLean/Library/Part01.lean` … `Part06.lean`: the whole
-  development, generated (162 source files in dependency order, 106 of them vendored, plus an
-  empty entry module), minus the definitions moved to `CobhamLean/Defs.lean`. `Library.lean`
-  publicly imports the six parts and carries the bundle notes and the provenance table (source
-  file → part and line range); each part publicly imports the previous one, the first imports
-  `Mathlib` and `CobhamLean.Defs`. It was produced by a bundling
-  script that is not part of this release, then split at source-file boundaries into parts of
-  under 8,000 lines (the only code change of the split: the generated resets of Lean's
-  `match`-auxiliary cache are dropped, since a module cannot reach that private extension); its
-  comments were edited to remove references to files that are not shipped. It contains no `sorry`, no `axiom` and no `native_decide`.
+- `CobhamLean/Library.lean`, `CobhamLean/Core/Part01.lean` … `Part04.lean` and
+  `CobhamLean/Library/Part01.lean`, `Part02.lean`: the whole development, generated (162 source
+  files in dependency order, 106 of them vendored, plus an empty entry module), minus the
+  definitions moved to `CobhamLean/Defs.lean`. The first four parts are the core,
+  `CobhamLean.Core` (see [The core](#the-core)); the first of them imports `Mathlib` and
+  `CobhamLean.Defs`, the two `Library` parts import the core, and each part publicly imports the
+  previous one. `CobhamLean/Core.lean` publicly imports the four core parts and lists the core's
+  contents and provenance; `Library.lean` publicly imports the core and the two other parts and
+  carries the bundle notes and the provenance table of the whole library (source file → part and
+  line range). The library was produced by a bundling script that is not part of this release,
+  then split at source-file boundaries into parts of under 8,000 lines (the only code change of
+  the split: the generated resets of Lean's `match`-auxiliary cache are dropped, since a module
+  cannot reach that private extension), and later re-cut into the core and the rest without
+  changing, adding, removing or renaming any declaration; its comments were edited to remove
+  references to files that are not shipped. It contains no `sorry`, no `axiom` and no
+  `native_decide`.
 - Every `.lean` file is a module of the Lean module system (`module`, `public import`,
   `@[expose] public section`).
 - `comparator.json`: the configuration for Comparator (`challenge_module`, `solution_module`,
@@ -61,7 +67,44 @@ other results are stated in.
   and begins with the body of `CobhamLean/Defs.lean` verbatim, runs `#print axioms`, and runs
   `lake comparator` on the exports when `leanexport` is available.
 - `formalization.yaml`: metadata.
-- `licenses/`: licences of the vendored sources.
+- `licenses/`: licences of the vendored sources; `NOTICE`: attribution notices for them.
+
+## The core
+
+`CobhamLean.Core` is the part of the library that another project needs for the machine model,
+Cobham's theorem and the NP-completeness results, and nothing else. A project that requires this
+package and imports `CobhamLean.Core` (instead of `CobhamLean.Library` or a part of it) builds
+only the core; `lake build CobhamLean.Core` does the same here. It contains:
+
+- the machine model and the complexity definitions (namespace `Complexity`): `Machine`,
+  `PolyTime`, `InP`, `InNP`, `PolyRed`, `NPHard`, `NPComplete`, the SAT and 3-SAT languages,
+  and all the vendored results on them, among them the Cook–Levin theorem
+  `Complexity.sat_np_complete`, `Complexity.threeSAT_np_complete`,
+  `Complexity.exactThreeSAT_np_complete`, `Complexity.leOneLeTwoSAT_np_complete` and
+  `Complexity.inNP_iff_nondeterministicPolyTime`;
+- Cobham's class and Cobham's theorem, `PNP.Machine.CobhamFP.cobham_iff_polyTime` and
+  `PNP.Machine.CobhamFP.inP_iff_cobham` (restated as `CobhamLean.cobham_iff_polyTime` and
+  `CobhamLean.inP_iff_cobham` in `CobhamLean/Solution.lean`);
+- the reusable combinators: closure properties of `PolyTime` and `InP` under composition,
+  pairing, conditionals, bounded iteration and loops (namespaces `PNP.Machine`,
+  `PNP.Machine.Pairing`, `PNP.Machine.Arith`, `PNP.Machine.Loops`, `PNP.Machine.CobhamFP`),
+  `PNP.Machine.XorF.polyTime_cite`, `PNP.Machine.PreLang.polyTime_unaryPoly`, and a total parser
+  of 3-CNF codes with a polynomial-time syntax check (`PNP.Machine.SSR.parse`,
+  `PNP.Machine.SSR.inP_valid`);
+- positive 1-in-3-SAT: `PNP.Machine.Atom.polyRed_oneInThreeSAT`,
+  `PNP.Machine.Atom.threeSAT_polyRed_oneInThreeSAT` and
+  `PNP.Machine.CobhamFP.oneInThreeSAT_np_complete`.
+
+It contains nothing of the files on worst-case one-way functions and the subset-sum XOR map, the
+Cobham terms, the universal interpreter, Levin search, safe recursion, the failure chain,
+circuits and natural proofs, Schaefer templates, Boolean LP relaxations or minions. Eight
+source files outside it contribute a few declarations, verbatim and under their old names,
+because a core theorem uses them or they are reusable combinators next to such a declaration:
+`cite` and `polyTime_cite` (`XorF`), `polynomialBound_eval` and `polyTime_unaryPoly`
+(`PreLang`), the 3-CNF parser that `oneInThreeSAT_inNP` uses (`SSRedParse`, `SSRedBits`,
+`SSRedMachine`, namespace `PNP.Machine.SSR`), `inP_iff_cobham` (`CobhamPNP`), `bitIndex` and
+`oneInThree_bitIndex` (`SizeCurve`), and `oneInThreeSAT_np_complete` (`AtomOneInThree`).
+`CobhamLean/Core.lean` lists them all.
 
 ## Definitions to check
 
@@ -85,10 +128,37 @@ definitions rather than relying on that library.
 
 ## Provenance
 
-The machine model, the definitions of P, NP and reductions, and the Cook–Levin construction are
-vendored from RBarish-UTokyo/NPCompleteness-Lean4 (Apache 2.0); the circuit and natural-proofs
-files used by one auxiliary module are vendored from zzyzek/NaturalProof-Lean (CC0). Each
-vendored block keeps its provenance header. Everything else is by Attia Ahmed.
+Two Lean developments are vendored (copied into the library). Each vendored block keeps its
+provenance header, which names its source file and the changes; `NOTICE` records both.
+
+- **RBarish-UTokyo/NPCompleteness-Lean4**
+  (https://github.com/RBarish-UTokyo/NPCompleteness-Lean4, commit
+  `3e603e795b44fedcf7d6dd65b7d1e30547ead925`, Palomar entry PALOMAR-2026-10-02-000013), Apache
+  License 2.0 (copy in `licenses/LICENSE-NPCompleteness-Lean4`). Taken: 101 files of its
+  `Complexity` library, which provide the single-tape machine model and its stack-program
+  compiler, polynomial time, P, NP, polynomial-time reductions, NP-hardness and NP-completeness,
+  the SAT and 3-SAT codes, the Cook–Levin construction (`Complexity.sat_np_complete`,
+  `Complexity.threeSAT_np_complete`), exactly-3-SAT and (≤1,≤2)-SAT
+  (`Complexity.exactThreeSAT_np_complete`, `Complexity.leOneLeTwoSAT_np_complete`) and NP as
+  nondeterministic polynomial time (`Complexity.inNP_iff_nondeterministicPolyTime`). Where: all
+  101 files are in the core (`CobhamLean/Vendor/Complexity/…` rows of the provenance table, in
+  `CobhamLean/Core/Part01.lean` … `Part04.lean`); none is outside it. The definitions among
+  them that the main statements use are in `CobhamLean/Defs.lean` and, verbatim, in
+  `CobhamLean/Challenge.lean`. Changes: import paths renamed; in the bundle the `module` and
+  `import` lines dropped and each file's body wrapped in a `section`; the Mathlib-compatibility
+  edits of proofs and the keyword escapes listed per file in the bundle notes of
+  `CobhamLean/Library.lean`; in `Defs.lean` one docstring and one linter option added.
+- **zzyzek/NaturalProof-Lean** (https://github.com/zzyzek/NaturalProof-Lean, commit
+  `8c1df29730a2f34d3513b693a5bac5d33abe1520`), dedicated to the public domain under CC0 1.0
+  Universal (copy in `licenses/LICENSE-NaturalProof-Lean-CC0`). Taken: 5 files of its
+  `NaturalProofs` library (`Defs`, `Circuits`, `Prob`, `GGM`, `Main`): Boolean circuits,
+  natural properties and pseudorandom generators, and the natural-proofs barrier of Razborov and
+  Rudich. Where: outside the core, in `CobhamLean/Library/Part02.lean`
+  (`CobhamLean/Vendor/NaturalProofs/…` rows), used by the circuit modules
+  `CobhamLean/Machine/Circuit/…` and by `CobhamLean/Machine/AssumePEqNP.lean`; no main statement
+  and nothing in the core uses them. Changes: import paths renamed.
+
+Everything else is by Attia Ahmed.
 
 The library also contains modules that the main results import but that are not part of this
 release's claims (worst-case one-way functions and a subset-sum XOR map, restatements of `¬ PEqNP` and
@@ -102,7 +172,7 @@ Lean `v4.35.0-rc4`, Mathlib `f0469b25`.
 
 ```sh
 lake exe cache get
-lake build
+lake build                    # everything; `lake build CobhamLean.Core` builds the core only
 python3 scripts/check.py .
 ```
 
