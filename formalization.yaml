@@ -9,7 +9,9 @@ project:
     single-tape machine model. On top of it: Cobham terms (a program syntax with a total evaluator) denoting exactly Cobham's class,
     soundness of two-tier Bellantoni–Cook safe recursion, a step-clocked universal interpreter
     of Cobham terms that runs in polynomial time, the resulting normal form for Cobham's class,
-    clocked Levin search over Cobham terms with its optimality under P = NP, and the
+    clocked Levin search over Cobham terms (if P = NP, then some fixed polynomially clocked
+    search in this family decides SAT; no running-time comparison with other search procedures
+    is formalized), and the
     NP-completeness of positive 1-in-3-SAT with the projection-only polymorphisms of the 1-in-3
     relation.
   authors:
@@ -44,7 +46,8 @@ sources:
       - "L. A. Levin"
     type: "paper"
     location: "Problems of Information Transmission 9 (1973), 265–266"
-    relationship: "formalizes"
+    relationship: "adapts"
+    note: "Levin's universal search, adapted to Cobham terms with a polynomial clock. Only the SAT-specific guarantee is formalized (levinT_optimality: if P = NP, some fixed clocked search decides SAT); Levin's running-time optimality against every other search procedure is not."
     author_endorsement: "n/a"
   - title: "The complexity of satisfiability problems"
     authors:
