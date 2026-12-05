@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+type: software
+title: "A universal interpreter, a normal form and Levin search for Cobham's class in Lean 4"
+license: Apache-2.0
+repository-code: "https://github.com/Attia-Ahmed/cobham"
+authors:
+  - given-names: Attia
+    family-names: Ahmed
+    orcid: "https://orcid.org/0009-0000-1970-1374"
+    affiliation: "Independent Researcher"

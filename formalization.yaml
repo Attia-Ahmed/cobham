@@ -13,9 +13,11 @@ project:
     NP-completeness of positive 1-in-3-SAT with the projection-only polymorphisms of the 1-in-3
     relation.
   authors:
-    - "Attia Ahmed"
+    - name: "Attia Ahmed"
+      orcid: "0009-0000-1970-1374"
   responsible_maintainers:
-    - "Attia Ahmed"
+    - name: "Attia Ahmed"
+      orcid: "0009-0000-1970-1374"
   license: "Apache-2.0"
 
 sources:
